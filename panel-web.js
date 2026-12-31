@@ -9,7 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const OWNER_ID = 'OWNER_ID_DISINI';
+const config = require('./config.json');
+const OWNER_ID = String(config.ownerId || '');
 const DIR = path.join(__dirname, 'panel-web');
 const DIR_REQ = path.join(DIR, 'requests');
 const DIR_RES = path.join(DIR, 'responses');

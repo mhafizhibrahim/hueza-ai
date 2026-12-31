@@ -1,4 +1,6 @@
 {
-  "token": "TOKEN_BOT_DISCORD_KAMU",
-  "geminiKey": "API_KEY_GEMINI_KAMU"
+  "token": "YOUR_DISCORD_BOT_TOKEN",
+  "geminiKey": "YOUR_GEMINI_API_KEY",
+  "groqKey": "YOUR_GROQ_API_KEY_OPTIONAL",
+  "ownerId": "YOUR_DISCORD_USER_ID"
 }

@@ -6,10 +6,23 @@ Bot Discord AI berbahasa Indonesia (prefix `-ai`) dengan manajemen server, penca
 
 1. Install Node.js 18+.
 2. `npm install`
-3. Salin `config.example.json` menjadi `config.json`, isi token bot Discord dan API key Gemini kamu. Jangan pernah commit `config.json`.
-4. Opsional: buat `groq-key.txt` berisi API key Groq untuk otak utama.
-5. Ganti `OWNER_ID_DISINI` di kode dengan user ID Discord owner bot.
-6. `npm start`
+3. Salin `config.example.json` menjadi `config.json`:
+
+   ```bash
+   cp config.example.json config.json
+   ```
+
+4. Isi `config.json`:
+
+   | Field | Isi |
+   | --- | --- |
+   | `token` | Token bot Discord kamu (Discord Developer Portal → aplikasi kamu → Bot → Reset Token). |
+   | `geminiKey` | API key Google Gemini kamu. |
+   | `groqKey` | Opsional. API key Groq untuk otak utama; kosongkan atau biarkan placeholder kalau tidak pakai. Alternatifnya, taruh key di file `groq-key.txt`. |
+   | `ownerId` | User ID Discord pemilik bot (kamu). Aktifkan Developer Mode di Discord, klik kanan profilmu, lalu Copy User ID. Hanya ID ini yang diakui sebagai owner. |
+
+   Jangan pernah commit `config.json` atau `groq-key.txt` — keduanya sudah masuk `.gitignore`.
+5. `npm start`
 
 ## Catatan
 
