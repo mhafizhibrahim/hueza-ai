@@ -31,8 +31,8 @@ const videoLirik = require('./video.js');
     await tes('Countdown tanggal eksplisit', async () => { const r = countdown.parseCountdown('countdown 17 Agustus 2027 jam 19.00', KINI); return r.valid && r.target === countdown.targetWib(2027, 7, 17, 19, 0); });
     await tes('Countdown input aneh ditolak dengan bantuan', async () => ['countdown ngawur', 'countdown 2026', 'countdown 2101', 'countdown 0 menit', 'countdown 32 Januari 2027', 'countdown besok jam 25'].every(t => { const r = countdown.parseCountdown(t, KINI); return !r.valid && r.pesan.length > 10; }));
     await tes('Countdown puasa/Ramadan 1448 H', async () => { const r = countdown.parseCountdown('countdown puasa', KINI); const r2 = countdown.parseCountdown('countdown ramadan', KINI); return r.valid && r.jenis === 'ramadan' && r.tahunHijriah === 1448 && r.target === countdown.targetWib(2027, 1, 8) && r2.target === r.target && /sidang isbat/.test(r.catatan); });
-    await tes('Countdown GIF durasi 10 menit', async () => { const r = countdown.parseCountdown('countdown 10 menit', Date.now()); const g = await countdown.buatGifCountdown(Date.now(), r); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 100000; });
-    await tes('Countdown GIF 2028', async () => { const g = await countdown.buatGifCountdown(Date.now(), 2028); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 100000; });
+    await tes('Countdown GIF durasi 10 menit', async () => { const r = countdown.parseCountdown('countdown 10 menit', Date.now()); const g = await countdown.buatGifCountdown(Date.now(), r); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 10000 && g.length < 400000; });
+    await tes('Countdown GIF 2028', async () => { const g = await countdown.buatGifCountdown(Date.now(), 2028); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 10000 && g.length < 400000; });
     await tes('Countdown LIVE: interval edit adaptif + batas 1 jam', async () => {
         const i = countdown.intervalEditMs;
         const mulai = Date.now();
@@ -56,7 +56,7 @@ const videoLirik = require('./video.js');
         const detikTerlihat = editan.map(e => (e.fields || []).find(f => /Detik/.test(f.name))?.value);
         return editan.length >= 3
             && /LIVE/.test(editan[0].description)
-            && editan.every(e => e.image && e.image.url === 'attachment://countdown.gif') && editan.every(e => e.lampiranDipertahankan)
+            && editan.every(e => !e.image) && editan.every(e => e.lampiranDipertahankan)
             && new Set(detikTerlihat).size >= 2
             && /Waktunya tiba/.test(editan[editan.length - 1].description)
             && terkirim.length === 1 && /Waktunya tiba/.test(terkirim[0])
@@ -120,15 +120,16 @@ const videoLirik = require('./video.js');
         const sesudah = editan.slice(idxGanti + 1);
         // Edit sebelum penggantian menyebut ID dari URL embed (999);
         // edit penggantian mengunggah file baru; edit sesudahnya
-        // menyebut ID lampiran baru (222) + filename, embed tetap
-        // attachment:// — bentuk yang terbukti termuat di Discord.
+        // menyebut ID lampiran baru (222) + filename. GIF lampiran
+        // terpisah, embed tanpa gambar (edit per detik tidak boleh
+        // me-remount gambar di klien).
         const sebelum = editan.slice(0, idxGanti);
         return renderDipanggil >= 1 && !!ganti
             && sebelum.length >= 1
             && sebelum.every(e => e.attachments && e.attachments[0] && e.attachments[0].id === '999' && e.attachments[0].filename === 'countdown.gif')
-            && ganti.embeds[0].toJSON().image.url === 'attachment://countdown.gif'
+            && !ganti.embeds[0].toJSON().image
             && sesudah.length >= 1
-            && sesudah.every(e => e.embeds[0].toJSON().image.url === 'attachment://countdown.gif'
+            && sesudah.every(e => !e.embeds[0].toJSON().image
                 && e.attachments && e.attachments[0] && e.attachments[0].id === '222' && e.attachments[0].filename === 'countdown.gif')
             && countdown.jumlahLive() === 0;
     });

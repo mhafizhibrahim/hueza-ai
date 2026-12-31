@@ -1,4 +1,4 @@
-// Countdown fleksibel dengan GIF animasi lokal
+// HuezaAI (31 Des 2026): countdown fleksibel dengan GIF animasi lokal
 // (SVG -> sharp -> encoder GIF sendiri), tanpa API eksternal.
 // Target bisa durasi ("10 menit"), tahun baru ("2028"), atau tanggal/jam
 // tertentu ("besok jam 7", "17 Agustus 2027"). Tanpa argumen: tahun baru
@@ -247,9 +247,9 @@ function sisaWaktu(sekarang = Date.now(), target = TARGET_2027) {
 }
 
 // --- Encoder GIF89a sederhana (palet adaptif median-cut, LZW) ---
-function paletAdaptif(sampelRgb) {
+function paletAdaptif(sampelRgb, maksWarna = 255) {
     let kotak = [sampelRgb];
-    while (kotak.length < 256) {
+    while (kotak.length < maksWarna) {
         let idxTerbesar = -1, rentangTerbesar = -1, kanalTerbesar = 0;
         kotak.forEach((isi, i) => {
             if (isi.length < 2) return;
@@ -269,7 +269,7 @@ function paletAdaptif(sampelRgb) {
         for (const px of isi) { rata[0] += px[0]; rata[1] += px[1]; rata[2] += px[2]; }
         return rata.map(v => Math.round(v / Math.max(1, isi.length)));
     });
-    while (palet.length < 256) palet.push([0, 0, 0]);
+    while (palet.length < maksWarna) palet.push([0, 0, 0]);
     return palet;
 }
 function pemetaPalet(palet) {
@@ -282,7 +282,7 @@ function pemetaPalet(palet) {
         if (hasil !== undefined) return hasil;
         const qr = (r & 0xf8) | 4, qg = (g & 0xf8) | 4, qb = (b & 0xf8) | 4;
         let jarakMin = Infinity; hasil = 0;
-        for (let i = 0; i < 256; i++) {
+        for (let i = 0; i < palet.length; i++) {
             const dr = qr - palet[i][0], dg = qg - palet[i][1], db = qb - palet[i][2];
             const jarak = dr * dr + dg * dg + db * db;
             if (jarak < jarakMin) { jarakMin = jarak; hasil = i; if (jarak === 0) break; }
@@ -329,6 +329,7 @@ function bungkusSubBlok(data) {
     bagian.push(Buffer.from([0]));
     return Buffer.concat(bagian);
 }
+const INDEKS_TRANSPARAN = 255;
 function encodeGif(frames, lebar, tinggi, tundaCs, palet) {
     const kepala = Buffer.alloc(13);
     kepala.write('GIF89a', 0, 'ascii');
@@ -338,9 +339,17 @@ function encodeGif(frames, lebar, tinggi, tundaCs, palet) {
         Buffer.from([0x21, 0xff, 11]), Buffer.from('NETSCAPE2.0', 'ascii'),
         Buffer.from([3, 1, 0, 0, 0]),
     ]);
-    const bagian = [kepala, Buffer.from(palet.flat()), loop];
+    // Palet 255 warna + 1 indeks transparan di posisi 255 untuk
+    // frame-differencing: piksel yang sama dengan frame sebelumnya
+    // ditulis transparan (disposal 1 = frame sebelumnya dipertahankan),
+    // jadi GIF per-detik jauh lebih kecil dan klien Discord tidak
+    // berhenti di placeholder gradien saat memuatnya (laporan Hapis
+    // 1 Jan 2027: gambar hanya gradien kosong).
+    const paletPenuh = [...palet.slice(0, 255)];
+    while (paletPenuh.length < 256) paletPenuh.push([0, 0, 0]);
+    const bagian = [kepala, Buffer.from(paletPenuh.flat()), loop];
     for (const frame of frames) {
-        const gce = Buffer.from([0x21, 0xf9, 4, 0, tundaCs & 255, (tundaCs >> 8) & 255, 0, 0]);
+        const gce = Buffer.from([0x21, 0xf9, 4, (1 << 2) | 1, tundaCs & 255, (tundaCs >> 8) & 255, INDEKS_TRANSPARAN, 0]);
         const desc = Buffer.alloc(10);
         desc[0] = 0x2c; desc.writeUInt16LE(lebar, 5); desc.writeUInt16LE(tinggi, 7);
         bagian.push(gce, desc, Buffer.from([8]), bungkusSubBlok(lzwGif(frame)));
@@ -390,7 +399,9 @@ function normalisasiPilihan(pilihan, sekarang) {
 }
 
 function svgFrame(frame, sisa, info) {
-    const bintang = BINTANG.map(b => `<circle cx="${b.x.toFixed(0)}" cy="${b.y.toFixed(0)}" r="${b.r.toFixed(1)}" fill="#ffffff" opacity="${(0.35 + 0.6 * Math.abs(Math.sin(frame / 4 + b.fase))).toFixed(2)}"/>`).join('');
+    // Bintang statis (opacity tetap per bintang): kerlap-kerlip membuat
+    // hampir semua piksel berubah tiap frame dan menggemukkan GIF.
+    const bintang = BINTANG.map(b => `<circle cx="${b.x.toFixed(0)}" cy="${b.y.toFixed(0)}" r="${b.r.toFixed(1)}" fill="#ffffff" opacity="${(0.35 + 0.6 * Math.abs(Math.sin(b.fase))).toFixed(2)}"/>`).join('');
     // Kotak menyesuaikan skala sisa waktu: durasi pendek tidak perlu kotak hari.
     let kotak;
     if (sisa.hari > 0) kotak = [[String(sisa.hari), 'HARI'], [dua(sisa.jam), 'JAM'], [dua(sisa.menit), 'MENIT'], [dua(sisa.detik), 'DETIK']];
@@ -462,6 +473,15 @@ async function buatGifCountdown(sekarang = Date.now(), pilihan, opsi = {}) {
         }
         return piksel;
     });
+    // Frame-differencing: piksel sama dengan frame komposit sebelumnya
+    // jadi transparan. Latar/judul/kotak statis tidak ditulis ulang
+    // 65 kali — ukuran GIF turun drastis.
+    for (let f = frames.length - 1; f >= 1; f--) {
+        const kini = frames[f], sebelum = frames[f - 1];
+        for (let j = 0; j < kini.length; j++) {
+            if (kini[j] === sebelum[j]) kini[j] = INDEKS_TRANSPARAN;
+        }
+    }
     return encodeGif(frames, lebar, tinggi, tundaCs, palet);
 }
 
@@ -474,7 +494,7 @@ async function buatGifLive(mulaiPada, pilihan) {
     const info = normalisasiPilihan(pilihan, mulaiPada);
     const sisaMs = info.target - mulaiPada;
     const frame = Math.max(2, Math.min(FRAME_LIVE, Math.ceil(sisaMs / 1000) + 2));
-    const gif = await buatGifCountdown(mulaiPada, info, { frame, tundaCs: 100, langkahMs: 1000, lebar: 640 });
+    const gif = await buatGifCountdown(mulaiPada, info, { frame, tundaCs: 100, langkahMs: 1000, lebar: 512 });
     return { gif, mulaiPada, berakhirPada: mulaiPada + frame * 1000, frame };
 }
 // Batas detik berikutnya (WIB = UTC+7, batas detik sama di semua zona).
@@ -519,8 +539,12 @@ function embedCountdown(EmbedBuilder, sekarang = Date.now(), pilihan, opsi = {})
         .setColor(s.totalMs <= 0 ? 0x57f287 : 0xffd166)
         .setFooter({ text: `HuezaAI • ${formatTargetWib(info.target)}` })
         .setTimestamp();
-    if (opsi.urlGambar !== undefined) embed.setImage(opsi.urlGambar);
-    else embed.setImage(`attachment://${info.namaFile}`);
+    // GIF dikirim sebagai lampiran terpisah di pesan yang sama, BUKAN
+    // gambar embed: edit embed per detik membuat klien Discord
+    // me-remount gambar embed dan berhenti di placeholder gradien
+    // (screenshot Hapis 1 Jan 2027 00.14). Lampiran terpisah tidak
+    // disentuh edit embed, jadi GIF termuat sekali dan terus berdetak.
+    if (opsi.urlGambar) embed.setImage(opsi.urlGambar);
     return embed;
 }
 
@@ -605,16 +629,14 @@ function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
     const bisaGantiGif = () => Boolean(buatLampiran && gifBerakhirPada);
     const payloadEdit = (embed, lampiranBaru) => {
         if (lampiranBaru) return { embeds: [embed], files: [lampiranBaru], attachments: [] };
-        // Pertahankan lampiran dengan menyebut ID + filename-nya; embed
-        // menunjuk attachment://namaFile. Bentuk inilah yang membuat
-        // Discord menelan lampiran kembali ke dalam embed (terbukti
-        // eksperimen REST 1 Jan 2027). Menunjuk URL CDN di embed malah
-        // menghasilkan gambar 0x0 yang gagal dimuat di klien.
+        // Pertahankan lampiran GIF dengan menyebut ID + filename-nya.
+        // GIF adalah lampiran terpisah (bukan gambar embed), jadi edit
+        // per detik tidak me-remount gambar di klien Discord.
         return lampiranAsli
             ? { embeds: [embed], attachments: [{ id: String(lampiranAsli.id), filename: info.namaFile }] }
             : { embeds: [embed] };
     };
-    const urlGambarKini = (lampiranBaru) => (lampiranBaru || lampiranAsli) ? undefined : null;
+    const urlGambarKini = () => null;
     let dimatikan = false;
     let timer = null;
     let editTerakhirPada = 0;
