@@ -5,7 +5,7 @@ const countdown = require('./countdown.js');
 const { namaModernChannel } = require('./percantik.js');
 const { deteksiPermintaanLagu } = require('./spotify.js');
 const { deteksiPermintaanProfil } = require('./maksud.js');
-const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
+const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -81,16 +81,30 @@ const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPe
     await tes('Jarak gempa ke Ponorogo masuk akal', async () =>
         jarakKeKota({ Coordinates: '-9.69,111.77' }, 'ponorogo') > 150
         && jarakKeKota({ Coordinates: '-9.69,111.77' }, 'ponorogo') < 260);
-    await tes('Embed cuaca BMKG cantik: suhu besar, field detail + per slot', async () => {
-        const c = await ambilCuacaBmkg('ponorogo');
-        const e = buatEmbedCuaca(c).toJSON();
-        return /^# \d+°C/.test(e.description)
-            && e.fields.some(f => f.name.includes('Kelembapan'))
-            && e.fields.some(f => f.name.includes('Angin'))
-            && e.fields.filter(f => /°C/.test(f.value)).length >= 3
-            && e.footer.text.includes('BMKG')
+    await tes('Embed cuaca lengkap gaya contoh: kondisi, per jam, mingguan, grafik', async () => {
+        const data = await ambilCuacaLengkap('ponorogo');
+        const { embed, files } = await buatEmbedCuacaLengkap(data);
+        const e = embed.toJSON();
+        return data.nama === 'Ponorogo'
+            && /^# \S+ [\d,]+°C/.test(e.description)
+            && e.description.includes('Kondisi Saat Ini')
+            && e.description.includes('Kelembapan')
+            && e.description.includes('Peluang hujan jam ini')
+            && e.fields.some(f => f.name.includes('Prakiraan Hari Ini (Per Jam)') && f.value.includes('Pagi (06:00)') && f.value.includes('Malam (20:00)'))
+            && e.fields.some(f => f.name.includes('Prakiraan 1 Minggu Kedepan') && (f.value.match(/•/g) || []).length >= 6)
+            && e.image.url === 'attachment://grafik-suhu.png'
+            && files.length === 1 && files[0].name === 'grafik-suhu.png'
+            && files[0].attachment[0] === 0x89 && files[0].attachment[1] === 0x50 // PNG
+            && files[0].attachment.length > 5000
+            && e.footer.text.includes('BMKG') && e.footer.text.includes('Open-Meteo')
             && emojiCuaca('Hujan Ringan', 14) === '🌦️'
+            && emojiCuaca('Gerimis', 12) === '🌦️'
             && emojiCuaca('Cerah', 20) === '🌙';
+    });
+    await tes('Cuaca kota luar peta BMKG lewat Open-Meteo lengkap', async () => {
+        const data = await ambilCuacaLengkap('blitar');
+        return !!data && data.hariIni.length === 4 && data.mingguan.length >= 6
+            && data.footer.includes('Open-Meteo');
     });
     await tes('Embed gempa + peringatan dini ber-field rapi', async () => {
         const g = buatEmbedGempa([{ Magnitude: '6.8', Tanggal: '31 Des 2026', Jam: '09:16:57 WIB', Wilayah: '178 km Tenggara TRENGGALEK-JATIM', Kedalaman: '10 km', Potensi: 'Tidak berpotensi tsunami', Dirasakan: 'IV Blitar', Coordinates: '-9.69,111.77', Shakemap: '20261231091657.mmi.jpg' }], 'ponorogo', false).toJSON();

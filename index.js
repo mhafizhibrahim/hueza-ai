@@ -24,7 +24,7 @@ const { screenshotWeb } = require('./browser-web.js');
 const { buatPanelWeb } = require('./panel-web.js');
 const countdown = require('./countdown.js');
 const { deteksiPermintaanProfil } = require('./maksud.js');
-const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaOpenMeteo, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedCuaca, buatEmbedCuacaOpenMeteo, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
+const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
 
@@ -294,16 +294,16 @@ async function tanganiPesan(message) {
         }
     }
 
-    // HuezaAI dev (31 Des 2026): prakiraan cuaca BMKG per kelurahan untuk kota
-    // yang dikenal; kota lain lewat Open-Meteo dan dilabeli apa adanya.
+    // HuezaAI dev (31 Des 2026): embed cuaca lengkap — kondisi saat ini
+    // BMKG, peluang hujan/per jam/mingguan Open-Meteo, grafik suhu lokal
+    // terlampir; sumber dilabeli jujur di footer.
     const mintaCuaca = deteksiPermintaanCuaca(actualMessage);
     if (mintaCuaca) {
         try {
-            const bmkg = await ambilCuacaBmkg(mintaCuaca.kota).catch(e => { console.log('Cuaca BMKG gagal:', e.message); return null; });
-            if (bmkg) return message.reply({ embeds: [buatEmbedCuaca(bmkg)] });
-            const om = await ambilCuacaOpenMeteo(mintaCuaca.kota);
-            if (!om) return message.reply(`🌦️ Kota "${mintaCuaca.kota}" tidak ketemu. Coba nama kota lain, mis. \`-ai cuaca di Ponorogo\`.`);
-            return message.reply({ embeds: [buatEmbedCuacaOpenMeteo(om)] });
+            const dataCuaca = await ambilCuacaLengkap(mintaCuaca.kota);
+            if (!dataCuaca) return message.reply(`🌦️ Kota "${mintaCuaca.kota}" tidak ketemu. Coba nama kota lain, mis. \`-ai cuaca di Ponorogo\`.`);
+            const { embed, files } = await buatEmbedCuacaLengkap(dataCuaca);
+            return message.reply({ embeds: [embed], files });
         } catch (e) {
             console.log('Gagal cuaca:', e.message);
             return message.reply('🌦️ Data cuaca lagi tidak terjangkau. Coba lagi sebentar ya.');

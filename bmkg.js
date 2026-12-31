@@ -4,7 +4,13 @@
 // - Peringatan dini cuaca: feed RSS/CAP resmi bmkg.go.id/alerts/nowcast
 // Kualitas udara (IKU) dan maritim tidak punya JSON publik yang andal
 // (IKU terhalang Cloudflare), jadi tidak dipaksakan.
+// Embed cuaca lengkap meniru contoh Hapis (31 Des 2026): kondisi saat ini
+// dari BMKG; peluang hujan, prakiraan per jam hari ini, dan prakiraan
+// 1 minggu dari Open-Meteo (BMKG hanya ~3 hari, slot 3 jam, tanpa peluang
+// hujan), sumber tiap bagian dilabeli jujur di footer. Grafik suhu dibuat
+// lokal (SVG -> sharp PNG) dan dilampirkan ke embed.
 const { EmbedBuilder } = require('discord.js');
+const sharp = require('sharp');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept': 'application/json' };
 // UA "Mozilla/5.0" polos ditolak BMKG (403); pakai UA browser lengkap.
 
@@ -123,17 +129,75 @@ async function ambilCuacaBmkg(kota) {
     if (!slot.length) throw new Error('prakiraan BMKG kosong');
     const sekarangWib = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
     const mulai = Math.max(0, slot.findIndex(s => s.local_datetime >= sekarangWib) - 0);
-    return { lokasi: d.lokasi, slot: slot.slice(mulai === -1 ? 0 : mulai, (mulai === -1 ? 0 : mulai) + 7) };
+    const awal = mulai === -1 ? 0 : mulai;
+    return { lokasi: d.lokasi, slot: slot.slice(awal, awal + 7), semuaSlot: slot.slice(awal) };
 }
 
-// Cadangan kota di luar peta: Open-Meteo (gratis tanpa key), dilabeli jelas.
+// Open-Meteo (gratis tanpa key): melengkapi bagian yang tidak diberikan
+// BMKG (peluang hujan, per jam tepat 06/12/16/20, prakiraan 1 minggu) dan
+// jadi sumber utama untuk kota di luar peta BMKG. Selalu dilabeli jelas.
 const KODE_CUACA = { 0: 'Cerah', 1: 'Cerah berawan', 2: 'Berawan', 3: 'Mendung', 45: 'Berkabut', 48: 'Berkabut', 51: 'Gerimis ringan', 53: 'Gerimis', 55: 'Gerimis lebat', 61: 'Hujan ringan', 63: 'Hujan', 65: 'Hujan lebat', 80: 'Hujan lokal ringan', 81: 'Hujan lokal', 82: 'Hujan lokal lebat', 95: 'Hujan petir', 96: 'Hujan petir', 99: 'Hujan petir' };
+const SLOT_HARI = [
+    { jam: 6, label: 'Pagi', emoji: '🌅' },
+    { jam: 12, label: 'Siang', emoji: '☀️' },
+    { jam: 16, label: 'Sore', emoji: '🌇' },
+    { jam: 20, label: 'Malam', emoji: '🌙' },
+];
+const ARAH_MATA_ANGIN = ['Utara', 'Timur Laut', 'Timur', 'Tenggara', 'Selatan', 'Barat Daya', 'Barat', 'Barat Laut'];
+
+function olahOpenMeteo(d, nama) {
+    const kini = d.current;
+    const tanggalHariIni = String(kini.time).slice(0, 10);
+    const jamKini = String(kini.time).slice(0, 13);
+    const perJam = (d.hourly && d.hourly.time) || [];
+    const idxPeluang = perJam.findIndex(t => String(t).slice(0, 13) === jamKini);
+    const peluangHujan = idxPeluang >= 0 && d.hourly.precipitation_probability
+        ? d.hourly.precipitation_probability[idxPeluang] : null;
+    const hariIni = SLOT_HARI.map(s => {
+        const kunci = `${tanggalHariIni}T${String(s.jam).padStart(2, '0')}:00`;
+        const i = perJam.indexOf(kunci);
+        if (i < 0) return null;
+        return {
+            ...s,
+            jamLabel: `${String(s.jam).padStart(2, '0')}:00`,
+            suhu: d.hourly.temperature_2m[i],
+            deskripsi: KODE_CUACA[d.hourly.weather_code[i]] || 'Tidak diketahui',
+        };
+    }).filter(Boolean);
+    const harian = d.daily || {};
+    const mingguan = (harian.time || []).slice(1, 8).map((tgl, i) => {
+        const [y, m, dd] = tgl.split('-').map(Number);
+        return {
+            hari: HARI[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()],
+            deskripsi: KODE_CUACA[harian.weather_code[i + 1]] || 'Tidak diketahui',
+            min: harian.temperature_2m_min[i + 1],
+            maks: harian.temperature_2m_max[i + 1],
+        };
+    });
+    return {
+        nama, kini,
+        deskripsi: KODE_CUACA[kini.weather_code] || 'Tidak diketahui',
+        arahAngin: kini.wind_direction_10m !== undefined && kini.wind_direction_10m !== null
+            ? ARAH_MATA_ANGIN[Math.round(kini.wind_direction_10m / 45) % 8] : '',
+        peluangHujan, hariIni, mingguan,
+    };
+}
+
+async function ambilOpenMeteoKoordinat(lat, lon, nama) {
+    const d = await ambilJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
+        + '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m'
+        + '&hourly=temperature_2m,weather_code,precipitation_probability'
+        + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+        + '&timezone=auto&forecast_days=8');
+    return olahOpenMeteo(d, nama);
+}
+
 async function ambilCuacaOpenMeteo(kota) {
     const geo = await ambilJson('https://geocoding-api.open-meteo.com/v1/search?count=1&language=id&name=' + encodeURIComponent(kota));
     const tempat = geo.results && geo.results[0];
     if (!tempat) return null;
-    const d = await ambilJson(`https://api.open-meteo.com/v1/forecast?latitude=${tempat.latitude}&longitude=${tempat.longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=auto`);
-    return { nama: tempat.name + (tempat.admin1 ? ', ' + tempat.admin1 : ''), kini: d.current, deskripsi: KODE_CUACA[d.current.weather_code] || 'Tidak diketahui' };
+    return ambilOpenMeteoKoordinat(tempat.latitude, tempat.longitude,
+        tempat.name + (tempat.admin1 ? ', ' + tempat.admin1 : ''));
 }
 
 // --- Peringatan dini cuaca ---------------------------------------------
@@ -169,7 +233,7 @@ function emojiCuaca(deskripsi, jam) {
     const malam = jam !== undefined && (jam >= 18 || jam < 5);
     if (/petir/.test(d)) return '⛈️';
     if (/hujan lebat|hujan sedang/.test(d)) return '🌧️';
-    if (/hujan/.test(d)) return '🌦️';
+    if (/hujan|gerimis/.test(d)) return '🌦️';
     if (/kabut|asap|udara kabur/.test(d)) return '🌫️';
     if (/mendung/.test(d)) return '🌥️';
     if (/cerah berawan/.test(d)) return malam ? '🌙' : '🌤️';
@@ -181,7 +245,7 @@ function emojiCuaca(deskripsi, jam) {
 function warnaCuaca(deskripsi) {
     const d = String(deskripsi || '').toLowerCase();
     if (/petir/.test(d)) return 0x8e44ad;
-    if (/hujan/.test(d)) return 0x2471a3;
+    if (/hujan|gerimis/.test(d)) return 0x2471a3;
     if (/kabut|asap|udara kabur/.test(d)) return 0x95a5a6;
     if (/mendung|berawan/.test(d)) return 0x5d8aa8;
     if (/cerah/.test(d)) return 0xf39c12;
@@ -251,6 +315,163 @@ function buatEmbedCuacaOpenMeteo(om) {
         .setTimestamp();
 }
 
+// --- Cuaca lengkap gaya contoh Hapis -----------------------------------
+// Kota dikenal: kondisi saat ini dari BMKG + pelengkap Open-Meteo.
+// Kota lain: Open-Meteo penuh. Open-Meteo gagal tapi BMKG ada: tampil
+// seadanya dari slot BMKG (tanpa peluang hujan/mingguan).
+const SINGKATAN_ZONA = { 'Asia/Jakarta': 'WIB', 'Asia/Makassar': 'WITA', 'Asia/Jayapura': 'WIT' };
+
+async function ambilCuacaLengkap(kota) {
+    const dikenal = KOTA[kota];
+    if (!dikenal) {
+        const om = await ambilCuacaOpenMeteo(kota);
+        if (!om) return null;
+        return {
+            nama: om.nama.split(',')[0],
+            kini: {
+                suhu: om.kini.temperature_2m, deskripsi: om.deskripsi,
+                kelembapan: om.kini.relative_humidity_2m, angin: om.kini.wind_speed_10m,
+                arah: om.arahAngin, peluangHujan: om.peluangHujan,
+                jamLabel: String(om.kini.time).slice(11, 16).replace(':', '.'),
+            },
+            hariIni: om.hariIni, mingguan: om.mingguan,
+            footer: '💡 Data: Open-Meteo • Diperbarui pada',
+        };
+    }
+    const [hasilBmkg, hasilOm] = await Promise.allSettled([
+        ambilCuacaBmkg(kota),
+        ambilOpenMeteoKoordinat(dikenal.lat, dikenal.lon, kapital(kota)),
+    ]);
+    const bmkg = hasilBmkg.status === 'fulfilled' ? hasilBmkg.value : null;
+    const om = hasilOm.status === 'fulfilled' ? hasilOm.value : null;
+    if (!bmkg && !om) throw new Error('BMKG dan Open-Meteo sama-sama tidak terjangkau');
+    if (!bmkg) return ambilCuacaLengkapDariOm(om, kota);
+    const slot = bmkg.slot[0];
+    const w = bagianWaktu(slot.local_datetime);
+    const zona = SINGKATAN_ZONA[bmkg.lokasi.timezone] || 'WIB';
+    let hariIni = om ? om.hariIni : [];
+    if (!hariIni.length) {
+        // Cadangan BMKG: slot terdekat ke 06/12/16/20 hari ini, jam apa adanya.
+        const tglHariIni = w.tanggal;
+        hariIni = SLOT_HARI.map(s => {
+            const kandidat = bmkg.semuaSlot.filter(x => x.local_datetime.startsWith(tglHariIni));
+            if (!kandidat.length) return null;
+            const terdekat = kandidat.reduce((a, b) =>
+                Math.abs(bagianWaktu(b.local_datetime).jamAngka - s.jam) < Math.abs(bagianWaktu(a.local_datetime).jamAngka - s.jam) ? b : a);
+            const ws = bagianWaktu(terdekat.local_datetime);
+            return { ...s, jamLabel: ws.jam.replace('.', ':'), suhu: terdekat.t, deskripsi: terdekat.weather_desc };
+        }).filter(Boolean);
+    }
+    return {
+        nama: bmkg.lokasi.kotkab,
+        kini: {
+            suhu: slot.t, deskripsi: slot.weather_desc, kelembapan: slot.hu,
+            angin: slot.ws, arah: ARAH_ANGIN[slot.wd] || slot.wd || '',
+            peluangHujan: om ? om.peluangHujan : null,
+            jamLabel: `${w.jam} ${zona}`,
+        },
+        hariIni,
+        mingguan: om ? om.mingguan : [],
+        footer: om
+            ? '💡 Data: BMKG (kondisi saat ini) • Open-Meteo (peluang hujan, per jam & mingguan) • Diperbarui pada'
+            : '💡 Data: BMKG • Diperbarui pada',
+    };
+}
+
+function ambilCuacaLengkapDariOm(om, kota) {
+    return {
+        nama: kapital(kota),
+        kini: {
+            suhu: om.kini.temperature_2m, deskripsi: om.deskripsi,
+            kelembapan: om.kini.relative_humidity_2m, angin: om.kini.wind_speed_10m,
+            arah: om.arahAngin, peluangHujan: om.peluangHujan,
+            jamLabel: String(om.kini.time).slice(11, 16).replace(':', '.'),
+        },
+        hariIni: om.hariIni, mingguan: om.mingguan,
+        footer: '💡 Data: Open-Meteo (BMKG lagi tidak terjangkau) • Diperbarui pada',
+    };
+}
+
+const escXml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// Grafik suhu hari ini (titik Pagi/Siang/Sore/Malam) dibuat lokal:
+// SVG garis kuning + area, dirender sharp jadi PNG untuk dilampirkan.
+async function buatGrafikSuhu(nama, hariIni) {
+    const titik = hariIni.filter(s => typeof s.suhu === 'number');
+    if (titik.length < 2) return null;
+    const W = 800, H = 360, kiri = 96, kanan = 96, atas = 64, bawah = 56;
+    const suhu = titik.map(s => s.suhu);
+    let min = Math.floor(Math.min(...suhu) - 1), maks = Math.ceil(Math.max(...suhu) + 1);
+    if (maks - min < 4) { min -= 1; maks += 1; }
+    const x = i => kiri + i * (W - kiri - kanan) / (titik.length - 1);
+    const y = v => atas + (maks - v) / (maks - min) * (H - atas - bawah);
+    const garis = titik.map((s, i) => `${x(i).toFixed(1)},${y(s.suhu).toFixed(1)}`).join(' ');
+    const area = `${kiri},${H - bawah} ${garis} ${x(titik.length - 1).toFixed(1)},${H - bawah}`;
+    let grid = '';
+    for (let v = min; v <= maks; v += Math.max(1, Math.round((maks - min) / 4))) {
+        grid += `<line x1="${kiri}" y1="${y(v)}" x2="${W - kanan}" y2="${y(v)}" stroke="#4a4d55" stroke-width="1"/>`
+            + `<text x="${kiri - 10}" y="${y(v) + 5}" fill="#b5bac1" font-size="17" text-anchor="end">${v}.0</text>`;
+    }
+    const label = titik.map((s, i) =>
+        `<circle cx="${x(i)}" cy="${y(s.suhu)}" r="6" fill="#f1c40f"/>`
+        + `<text x="${x(i)}" y="${y(s.suhu) - 16}" fill="#ffffff" font-size="19" font-weight="bold" text-anchor="middle">${angkaId(s.suhu)}°</text>`
+        + `<text x="${x(i)}" y="${H - bawah + 34}" fill="#dbdee1" font-size="18" text-anchor="middle">${s.label} (${s.jamLabel})</text>`
+    ).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">`
+        + `<rect width="${W}" height="${H}" fill="#2b2d31"/>`
+        + `<text x="${W / 2}" y="38" fill="#ffffff" font-size="24" font-weight="bold" text-anchor="middle">Grafik Suhu ${escXml(nama)}</text>`
+        + grid
+        + `<polygon points="${area}" fill="#f1c40f" fill-opacity="0.28"/>`
+        + `<polyline points="${garis}" fill="none" stroke="#f1c40f" stroke-width="4" stroke-linejoin="round"/>`
+        + label + `</svg>`;
+    return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
+async function buatEmbedCuacaLengkap(data) {
+    const { kini } = data;
+    const jamAngka = Number(String(kini.jamLabel).slice(0, 2));
+    const emoji = emojiCuaca(kini.deskripsi, isNaN(jamAngka) ? undefined : jamAngka);
+    const baris = [
+        `# ${emoji} ${angkaId(kini.suhu)}°C`,
+        `**Kondisi Saat Ini:** ${kini.deskripsi}`,
+        `💧 Kelembapan: ${kini.kelembapan}% • 💨 Angin: ${angkaId(kini.angin)} km/jam${kini.arah ? ' dari ' + kini.arah : ''}`,
+    ];
+    if (kini.peluangHujan !== null && kini.peluangHujan !== undefined) {
+        baris.push(`☔ Peluang hujan jam ini: **${kini.peluangHujan}%**`);
+    }
+    baris.push(`🕐 *Data kondisi pukul ${kini.jamLabel}*`);
+    const embed = new EmbedBuilder()
+        .setTitle(`${emoji} Cuaca ${data.nama}`)
+        .setDescription(baris.join('\n'))
+        .setColor(warnaCuaca(kini.deskripsi));
+    if (data.hariIni.length) {
+        embed.addFields({
+            name: '📅 Prakiraan Hari Ini (Per Jam)',
+            value: data.hariIni.map(s =>
+                `${s.emoji} **${s.label} (${s.jamLabel}):** ${emojiCuaca(s.deskripsi, s.jam)} ${s.deskripsi} (${angkaId(s.suhu)}°C)`
+            ).join('\n'),
+        });
+    }
+    if (data.mingguan.length) {
+        embed.addFields({
+            name: '📅 Prakiraan 1 Minggu Kedepan',
+            value: data.mingguan.map(h =>
+                `• ${h.hari}: ${emojiCuaca(h.deskripsi, 12)} ${h.deskripsi} (${angkaId(h.min)}° - ${angkaId(h.maks)}°C)`
+            ).join('\n'),
+        });
+    }
+    const grafik = await buatGrafikSuhu(data.nama, data.hariIni).catch(e => {
+        console.log('Grafik suhu gagal:', e.message); return null;
+    });
+    const files = [];
+    if (grafik) {
+        embed.setImage('attachment://grafik-suhu.png');
+        files.push({ attachment: grafik, name: 'grafik-suhu.png' });
+    }
+    embed.setFooter({ text: data.footer }).setTimestamp();
+    return { embed, files };
+}
+
 function titikMagnitudo(m) {
     const n = Number(m) || 0;
     return n >= 6 ? '🔴' : n >= 5 ? '🟠' : n >= 4 ? '🟡' : '🟢';
@@ -302,6 +523,7 @@ function buatEmbedPeringatan(items, saring) {
 module.exports = {
     KOTA, deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota,
     deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaOpenMeteo,
+    ambilCuacaLengkap, buatGrafikSuhu, buatEmbedCuacaLengkap,
     deteksiPeringatanDini, ambilPeringatanDini,
     emojiCuaca, warnaCuaca, buatEmbedCuaca, buatEmbedCuacaOpenMeteo,
     buatEmbedGempa, buatEmbedPeringatan,
