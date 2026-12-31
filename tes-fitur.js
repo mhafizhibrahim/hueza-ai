@@ -9,6 +9,7 @@ const router = require('./router.js');
 const { buatPenjagaOwner } = require('./kerahasiaan.js');
 const konteks = require('./konteks.js');
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
+const nvidia = require('./nvidia.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -264,6 +265,30 @@ const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPe
         return j.sumber.length >= 3 && j.sumber.some(s => s.isi && s.isi.length > 300)
             && formatSumber(j).includes('Sumber: http')
             && teks.includes('Paragraf isi') && !teks.includes('jahat');
+    });
+    await tes('NVIDIA: tanpa key menolak cepat, fallback utuh', async () => {
+        let pesan = '';
+        try { await nvidia.tanyaNvidia('halo', 10, { key: '' }); } catch (e) { pesan = e.message; }
+        return pesan === 'key NVIDIA belum diisi'
+            && !nvidia.keyValid('YOUR_NVIDIA_API_KEY_OPTIONAL')
+            && nvidia.keyValid('nvapi-contohkey123');
+    });
+    await tes('NVIDIA: format request OpenAI-compatible + cadangan model', async () => {
+        const panggilan = [];
+        const fetchPalsu = async (url, opt) => {
+            const body = JSON.parse(opt.body);
+            panggilan.push({ url, model: body.model, auth: opt.headers.Authorization.startsWith('Bearer ') });
+            if (body.model === nvidia.MODEL_UTAMA) return { ok: false, status: 404, json: async () => ({}) };
+            return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '<think>x</think>Halo juga!' } }] }) };
+        };
+        const r = await nvidia.tanyaNvidia('halo', 50, { key: 'nvapi-contohkey123', fetchImpl: fetchPalsu });
+        let ditolak = '';
+        try {
+            await nvidia.tanyaNvidia('halo', 50, { key: 'nvapi-contohkey123', fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({}) }) });
+        } catch (e) { ditolak = e.message; }
+        return panggilan.length === 2 && panggilan.every(p => p.url === nvidia.ENDPOINT && p.auth)
+            && panggilan[1].model === nvidia.MODEL_CADANGAN
+            && r.text === 'Halo juga!' && /403/.test(ditolak) && !/contohkey/.test(ditolak);
     });
     console.log(hasil.join('\n'));
 })();

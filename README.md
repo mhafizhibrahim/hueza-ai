@@ -18,10 +18,11 @@ Bot Discord AI berbahasa Indonesia (prefix `-ai`) dengan manajemen server, penca
    | --- | --- |
    | `token` | Token bot Discord kamu (Discord Developer Portal → aplikasi kamu → Bot → Reset Token). |
    | `geminiKey` | API key Google Gemini kamu. |
-   | `groqKey` | Opsional. API key Groq untuk otak utama; kosongkan atau biarkan placeholder kalau tidak pakai. Alternatifnya, taruh key di file `groq-key.txt`. |
+   | `nvidiaKey` | Opsional. API key NVIDIA (build.nvidia.com) untuk otak utama; kosongkan atau biarkan placeholder kalau tidak pakai. Alternatifnya, taruh key di file `nvidia-key.txt`. Tanpa key ini bot memakai Groq/Gemini. |
+   | `groqKey` | Opsional. API key Groq untuk otak cadangan; kosongkan atau biarkan placeholder kalau tidak pakai. Alternatifnya, taruh key di file `groq-key.txt`. |
    | `ownerId` | User ID Discord pemilik bot (kamu). Aktifkan Developer Mode di Discord, klik kanan profilmu, lalu Copy User ID. Hanya ID ini yang diakui sebagai owner. |
 
-   Jangan pernah commit `config.json` atau `groq-key.txt` — keduanya sudah masuk `.gitignore`.
+   Jangan pernah commit `config.json`, `groq-key.txt`, atau `nvidia-key.txt` — semuanya sudah masuk `.gitignore`.
 5. `npm start`
 
 ## Catatan

@@ -30,6 +30,7 @@ const penjagaOwner = buatPenjagaOwner({ ownerId: config.ownerId, alias: config.o
 const konteksModul = require('./konteks.js');
 const penyimpanKonteks = konteksModul.buatPenyimpanKonteks({ file: path.join(__dirname, 'konteks.json'), penjaga: penjagaOwner });
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
+const { tanyaNvidia, adaKeyNvidia } = require('./nvidia.js');
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
 
@@ -100,6 +101,22 @@ async function tanyaGroq(prompt, maxTokens) {
     if (!res.ok) throw new Error('Groq HTTP ' + res.status);
     const data = await res.json();
     return data.choices[0].message.content;
+}
+
+// HuezaAI dev (31 Des 2026): rantai otak teks NVIDIA (utama, bila key sudah
+// diisi lewat panel) -> Groq -> (pemanggil jatuh ke Gemini). Tanpa key
+// NVIDIA, perilaku persis seperti sebelumnya.
+async function tanyaOtakTeks(prompt, maxTokens) {
+    if (adaKeyNvidia(config)) {
+        try {
+            return await tanyaNvidia(prompt, maxTokens, { config });
+        } catch (e) { console.log('NVIDIA gagal, jatuh ke Groq:', e.message); }
+    }
+    const teks = await Promise.race([
+        tanyaGroq(prompt, maxTokens),
+        new Promise((_, tolak) => setTimeout(() => tolak(new Error('timeout Groq 15 detik')), 15000))
+    ]);
+    return { text: teks, model: 'groq-gpt-oss-120b' };
 }
 
 
@@ -1038,13 +1055,10 @@ ${adminGuidance}`;
         let response, modelDipakai = 'gemini-3.5-flash-lite';
         if (!bagianAudio) {
             try {
-                const teksGroq = await Promise.race([
-                    tanyaGroq(promptFinal, modeSuruh ? 3000 : 700),
-                    new Promise((_, tolak) => setTimeout(() => tolak(new Error('timeout Groq 15 detik')), 15000))
-                ]);
-                response = { text: teksGroq };
-                modelDipakai = 'groq-gpt-oss-120b';
-            } catch (e) { console.log('Groq gagal, jatuh ke Gemini:', e.message); }
+                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : 700);
+                response = { text: hasilOtak.text };
+                modelDipakai = hasilOtak.model;
+            } catch (e) { console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message); }
         }
         if (!response && modeSuruh) {
             try {
@@ -1066,7 +1080,7 @@ ${adminGuidance}`;
                 if (jelajah.sumber.length) {
                     console.log('🌐 Browsing atas permintaan AI:', mintaCari[1].trim(), 'via', jelajah.mesin, '-', jelajah.sumber.length, 'sumber');
                     const prompt2 = promptFinal + formatSumber(jelajah) + '\nJawab pertanyaan pengguna dari sumber ini, sebutkan nomor sumber dan linknya. JANGAN keluarkan mantra CARI lagi.';
-                    try { response = { text: await tanyaGroq(prompt2, modeSuruh ? 3000 : 700) }; modelDipakai = 'groq-gpt-oss-120b+cari'; }
+                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : 700); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
                     catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } }); }
                 }
             } catch (e) { console.log('Cari atas permintaan AI gagal:', e.message); }
@@ -1240,7 +1254,8 @@ ${adminGuidance}`;
             });
         }
 
-        // Sapaan nama di awal jawaban dibuang (kecuali pengguna menyapa duluan).
+        // Sapaan nama di awal jawaban dibuang (kecuali pengguna menyapa duluan):
+        // keluhan 31 Des 2026, bot membuka dengan "Hai huezza!" lalu menumpahkan ringkasan.
         if (!/^\s*(hai|halo|hei|hello|pagi|siang|sore|malam)\b/i.test(actualMessage || '')) {
             ans = ans.replace(/^\s*(hai|halo|hei|hello)\b[^.!?\n]{0,40}[.!]\s*/i, '');
         }
