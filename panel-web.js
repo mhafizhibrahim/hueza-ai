@@ -273,6 +273,7 @@ function buatPanelWeb({ client, tanganiPesan, ChannelType, Collection }) {
       fs.writeFileSync(FILE_PROFIL, JSON.stringify({ activityTeks: teks, activityTipe: tipe, status }, null, 2));
     });
     const kini = await profilSaatIni().catch(() => ({ profil: null }));
+    tulisStatusPublik();
     return { hasil, profil: kini.profil };
   }
 
@@ -299,6 +300,79 @@ function buatPanelWeb({ client, tanganiPesan, ChannelType, Collection }) {
       fs.renameSync(tmp, path.join(DIR_RES, req.id + '.json'));
     } catch (e) { console.log('Panel web: gagal tulis balasan:', e.message); }
     console.log('Panel web:', req.type || 'chat', req.mode || '', hasil.ok ? 'ok' : 'gagal: ' + hasil.error);
+  }
+
+  // --- Snapshot status publik (31 Des 2026) ------------------------------
+  // Ditulis tiap menit ke panel-web/status-publik.json: hanya data profil
+  // publik bot (nama/avatar/banner/bio/status/aktivitas/jumlah server/
+  // warna aksen avatar). File ini yang diterbitkan ke halaman status
+  // publik tiap backup GitHub. Tanpa token/config/owner/data pengguna.
+  let aksenCache = { kunci: null, warna: null };
+  async function warnaAksenAvatar(url) {
+    if (!url) return null;
+    if (aksenCache.kunci === url) return aksenCache.warna;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return aksenCache.warna;
+      const buf = Buffer.from(await res.arrayBuffer());
+      const sharp = require('sharp');
+      // Rata-rata piksel paling jenuh, abaikan putih/hitam/abu: warna
+      // dominan mentah sering putih latar dan tidak berguna buat ambient.
+      const { data, info } = await sharp(buf).resize(64, 64).removeAlpha()
+        .raw().toBuffer({ resolveWithObject: true });
+      let r = 0, g = 0, b = 0, bobot = 0;
+      for (let i = 0; i < data.length; i += info.channels) {
+        const [pr, pg, pb] = [data[i], data[i + 1], data[i + 2]];
+        const maks = Math.max(pr, pg, pb), mins = Math.min(pr, pg, pb);
+        const jenuh = maks - mins;
+        if (jenuh < 40 || maks < 40) continue;
+        const w = jenuh * jenuh;
+        r += pr * w; g += pg * w; b += pb * w; bobot += w;
+      }
+      if (!bobot) {
+        // Avatar abu/putih: campur warna dominannya dengan biru brand
+        // supaya ambient tetap hidup, bukan putih pucat.
+        const { dominant } = await sharp(buf).stats();
+        const campur = [dominant.r, dominant.g, dominant.b]
+          .map((v, i) => Math.round(v * 0.45 + [38, 110, 220][i] * 0.55));
+        const hexAbu = '#' + campur.map(v => v.toString(16).padStart(2, '0')).join('');
+        aksenCache = { kunci: url, warna: hexAbu };
+        return hexAbu;
+      }
+      const hex = '#' + [r / bobot, g / bobot, b / bobot]
+        .map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+      aksenCache = { kunci: url, warna: hex };
+      return hex;
+    } catch { return aksenCache.warna; }
+  }
+
+  async function tulisStatusPublik() {
+    try {
+      if (!client.user) return;
+      const me = await client.users.fetch(client.user.id, { force: true }).catch(() => client.user);
+      let bio = '';
+      try { const u = await client.rest.get('/users/@me'); bio = u.bio || ''; } catch (_) {}
+      const tersimpan = bacaProfilTersimpan();
+      const act = client.user.presence && client.user.presence.activities && client.user.presence.activities[0];
+      const avatarUrl = me.displayAvatarURL({ size: 256 });
+      const data = {
+        name: me.username,
+        tag: me.tag,
+        avatarUrl,
+        bannerUrl: me.bannerURL ? me.bannerURL({ size: 1024 }) : null,
+        bio,
+        status: (client.user.presence && client.user.presence.status) || tersimpan.status || 'online',
+        activity: (act && act.name) || tersimpan.activityTeks || '',
+        servers: client.guilds.cache.size,
+        prefix: '-ai',
+        startedAt: client.readyAt ? client.readyAt.toISOString() : null,
+        accent: await warnaAksenAvatar(avatarUrl),
+        updatedAt: new Date().toISOString(),
+      };
+      const tmp = path.join(DIR, 'status-publik.json.tmp');
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+      fs.renameSync(tmp, path.join(DIR, 'status-publik.json'));
+    } catch (e) { console.log('Panel web: gagal tulis status publik:', e.message); }
   }
 
   let memproses = false;
@@ -333,6 +407,8 @@ function buatPanelWeb({ client, tanganiPesan, ChannelType, Collection }) {
     }
     tulisDaftarServer();
     setInterval(tulisDaftarServer, 30000);
+    setTimeout(tulisStatusPublik, 6000);
+    setInterval(tulisStatusPublik, 60000);
     console.log('Panel web chat aktif (antrean file).');
   });
   client.on('guildCreate', tulisDaftarServer);
