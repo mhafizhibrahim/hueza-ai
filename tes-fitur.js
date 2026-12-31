@@ -11,6 +11,7 @@ const konteks = require('./konteks.js');
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 const nvidia = require('./nvidia.js');
 const { cariGambar, deteksiCariGambar, kueriDewasa, saringHasil, buatEmbedGaleri } = require('./cari-gambar.js');
+const { buatPromptSistem } = require('./prompt.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -249,8 +250,10 @@ const { cariGambar, deteksiCariGambar, kueriDewasa, saringHasil, buatEmbedGaleri
     await tes('Konteks: latar internal tidak ditumpahkan, topik basi dibuang', async () => {
         const teks = konteks.teksUntukPrompt({ ringkasan: 'Topik: lama', peserta: ['sari'], terbaru: [{ teks: '[sari]: besok bakar-bakar' }], rantaiReply: [] });
         const prompt = konteks.promptRingkas('Topik: setup server lama', [{ teks: '[sari]: besok bakar-bakar' }]);
-        return /LATAR INTERNAL/.test(teks) && /DILARANG menumpahkan/.test(teks)
-            && /JANGAN dibawa-bawa/.test(teks) && /Jangan menyapa dengan nama/.test(teks)
+        const sistem = buatPromptSistem({ intent: 'NGOBROL', pesan: 'hai' });
+        return /LATAR INTERNAL/.test(teks) && /jangan ditumpahkan/.test(teks)
+            && /dilarang menumpahkan/.test(sistem) && /topik lama yang tidak ditanyakan jangan dibawa/.test(sistem)
+            && /dilarang membuka jawaban dengan sapaan nama/.test(sistem)
             && /topik aktif TERBARU/.test(prompt) && /BUANG seluruhnya/.test(prompt);
     });
     await tes('Browsing: perintah eksplisit dirutekan ke jelajah web, lagu tetap lagu', async () =>
@@ -290,6 +293,40 @@ const { cariGambar, deteksiCariGambar, kueriDewasa, saringHasil, buatEmbedGaleri
         return panggilan.length === 2 && panggilan.every(p => p.url === nvidia.ENDPOINT && p.auth)
             && panggilan[1].model === nvidia.MODEL_CADANGAN
             && r.text === 'Halo juga!' && /403/.test(ditolak) && !/contohkey/.test(ditolak);
+    });
+    await tes('Prompt ramping: obrolan ringan, perilaku inti tetap', async () => {
+        const p = buatPromptSistem({ intent: 'NGOBROL', pesan: 'hai', waktu: 'Kamis, 31 Desember 2026 18.45 WIB', adminGuidance: 'Pengguna terverifikasi punya otoritas, obrolan biasa.' });
+        return p.length < 3200 && p.includes('HuezaAI') && p.includes('Itu rahasia, hehe.')
+            && p.includes('[CARI:') && p.includes('[LAGU:') && p.includes('LATAR') === false
+            && !p.includes('[SETUP_SERVER]') && !p.includes('[VIDEO]') && !p.includes('MANTRA EKSEKUSI');
+    });
+    await tes('Prompt ramping: aturan fitur hanya saat relevan', async () => {
+        const setup = buatPromptSistem({ intent: 'SETUP', modeSuruh: true, pesan: 'setup server gaming', adminGuidance: 'mantra' });
+        const gambar = buatPromptSistem({ intent: 'GAMBAR', pesan: 'buatkan gambar kucing' });
+        const ingat = buatPromptSistem({ intent: 'NGOBROL', pesan: 'ingatkan aku jam 7' });
+        return setup.includes('[SETUP_SERVER]') && setup.includes('[SESUAIKAN_SERVER]')
+            && gambar.includes('[GAMBAR:') && !gambar.includes('[SETUP_SERVER]')
+            && ingat.includes('[INGATKAN:');
+    });
+    await tes('NVIDIA: thinking mati + 502 diulangi + pemutus sirkuit timeout', async () => {
+        nvidia.resetPutus();
+        const badan = [];
+        let percobaan = 0;
+        const fetch502 = async (url, opt) => {
+            badan.push(JSON.parse(opt.body)); percobaan++;
+            if (percobaan === 1) return { ok: false, status: 502, json: async () => ({}) };
+            return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Hai!' } }] }) };
+        };
+        const r = await nvidia.tanyaNvidia('hai', 50, { key: 'nvapi-contohkey123', fetchImpl: fetch502 });
+        let pesanTimeout = '';
+        try {
+            await nvidia.tanyaNvidia('hai', 50, { key: 'nvapi-contohkey123', timeoutMs: 50, fetchImpl: (url, opt) => new Promise((_, tolak) => { opt.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'TimeoutError'; tolak(e); }); }) });
+        } catch (e) { pesanTimeout = e.message; }
+        let pesanPutus = '';
+        try { await nvidia.tanyaNvidia('hai', 50, { key: 'nvapi-contohkey123', fetchImpl: fetch502 }); } catch (e) { pesanPutus = e.message; }
+        nvidia.resetPutus();
+        return r.text === 'Hai!' && badan.every(b => b.chat_template_kwargs && b.chat_template_kwargs.enable_thinking === false)
+            && /timeout/.test(pesanTimeout) && /dilewati sementara/.test(pesanPutus);
     });
     await tes('Cari gambar: deteksi beda dari buat gambar AI', async () =>
         deteksiCariGambar('cari gambar kucing') === 'kucing'

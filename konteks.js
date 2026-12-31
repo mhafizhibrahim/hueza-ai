@@ -17,9 +17,9 @@ const fs = require('fs');
 const path = require('path');
 
 const AMBIL_PESAN = 40;        // pesan terakhir yang dibaca dari Discord
-const PESAN_UTUH = 14;         // yang masuk prompt apa adanya
-const BATAS_PER_PESAN = 280;   // karakter per pesan di transkrip
-const BATAS_RINGKASAN = 700;   // karakter ringkasan berjalan
+const PESAN_UTUH = 10;         // yang masuk prompt apa adanya
+const BATAS_PER_PESAN = 220;   // karakter per pesan di transkrip
+const BATAS_RINGKASAN = 500;   // karakter ringkasan berjalan
 const AMBANG_RINGKAS = 12;     // pesan baru minimal sebelum ringkas ulang
 const MAKS_CHANNEL = 150;      // ringkasan channel yang disimpan
 const UMUR_RINGKASAN = 14 * 24 * 60 * 60 * 1000;
@@ -149,15 +149,16 @@ function buatPenyimpanKonteks({ file, penjaga } = {}) {
 
 // Blok konteks untuk prompt AI utama.
 function teksUntukPrompt({ ringkasan, peserta, terbaru, rantaiReply } = {}) {
-    let teks = '\n\n--- LATAR INTERNAL OBROLAN CHANNEL INI (BUKAN bahan jawaban) ---'
-        + '\nBlok ini hanya latar supaya kamu paham rujukan. DILARANG menumpahkan, membacakan, atau mendaftar isinya ke jawaban. Jawab HANYA pesan baru pengguna, spesifik dan singkat gaya obrolan. Topik lama di latar yang tidak ditanyakan JANGAN dibawa-bawa. Jangan menyapa dengan nama pengguna/owner. Hanya bila pengguna EKSPLISIT minta ringkasan, ringkas topik yang BARU saja dibahas (pesan-pesan terbaru), bukan seluruh latar, dengan gaya ngobrol bukan daftar formal.';
+    // Aturan konteks lengkap ada sekali di prompt sistem (prompt.js);
+    // di sini cukup penanda singkat supaya tidak dobel dan boros token.
+    let teks = '\n\n--- LATAR INTERNAL OBROLAN (bukan bahan jawaban, jangan ditumpahkan) ---';
     if (peserta && peserta.length) teks += '\nPeserta aktif: ' + peserta.join(', ');
     if (ringkasan) teks += '\nRingkasan obrolan sebelumnya:\n' + ringkasan;
     if (terbaru && terbaru.length) teks += '\nPesan-pesan terbaru (kronologis):\n' + terbaru.map(b => b.teks).join('\n');
     if (rantaiReply && rantaiReply.length) {
         teks += '\nRantai reply yang sedang ditanggapi (dari paling awal):\n' + rantaiReply.join('\n');
     }
-    teks += '\n--- AKHIR LATAR INTERNAL (ingat: jangan ditumpahkan, jawab pesan baru saja) ---';
+    teks += '\n--- AKHIR LATAR INTERNAL ---';
     return teks;
 }
 

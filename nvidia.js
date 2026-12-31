@@ -6,12 +6,18 @@
 const fs = require('fs');
 const path = require('path');
 
-// Model dipilih dari katalog live /v1/models (31 Des 2026): GLM-5.3-Flash
-// cepat, kuat, dan multibahasa (termasuk Indonesia). Nemotron 3 Ultra
-// jadi cadangan di dalam NVIDIA bila model utama hilang dari katalog.
-const MODEL_UTAMA = 'z-ai/glm-5.3-flash';
-const MODEL_CADANGAN = 'nvidia/nemotron-3-ultra-550b-a55b';
+// Model dipilih dari PENGUKURAN latensi prompt asli bot (31 Des 2026):
+// GLM-5.3-Flash dan MiniMax-M3.1-Flash menggantung >45 detik bahkan
+// untuk prompt kecil, Nemotron Lightning menghabiskan token di reasoning.
+// Nemotron 3 Ultra dengan thinking mati menjawab 0,6-1,4 detik dengan
+// perilaku pas (kerahasiaan owner, mantra, konteks). Qwen4-35B cadangan
+// (2-4 detik). Timeout pendek + pemutus sirkuit: NVIDIA lambat tidak
+// boleh menahan jawaban, langsung jatuh ke Groq.
+const MODEL_UTAMA = 'nvidia/nemotron-3-ultra-550b-a55b';
+const MODEL_CADANGAN = 'qwen/qwen4-35b-a3b';
 const ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const JEDA_PUTUS_MS = 2 * 60 * 1000;
+let putusSampai = 0;
 
 function keyValid(key) {
     if (!key || typeof key !== 'string') return false;
@@ -46,12 +52,10 @@ async function mintaModel(key, model, prompt, maxTokens, fetchImpl, timeoutMs) {
         messages: [{ role: 'user', content: prompt }],
         max_tokens: maxTokens,
         temperature: 0.8,
+        // Thinking mati untuk kedua model: jawaban langsung keluar,
+        // tidak habis di penalaran (penyebab lambat/kosong terukur).
+        chat_template_kwargs: { enable_thinking: false, force_nonempty_content: true },
     };
-    // Nemotron adalah model reasoning: matikan thinking supaya jawaban
-    // langsung keluar sebagai content, bukan habis di penalaran.
-    if (model.startsWith('nvidia/nemotron')) {
-        body.chat_template_kwargs = { enable_thinking: false, force_nonempty_content: true };
-    }
     const res = await fetchImpl(ENDPOINT, {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
@@ -77,12 +81,28 @@ async function tanyaNvidia(prompt, maxTokens, opsi = {}) {
     const key = opsi.key !== undefined ? (keyValid(opsi.key) ? opsi.key.trim() : null)
         : bacaKeyNvidia(opsi.config, opsi.dir);
     if (!key) throw new Error('key NVIDIA belum diisi');
+    if (!opsi.abaikanPutus && Date.now() < putusSampai) {
+        throw new Error('NVIDIA dilewati sementara (baru saja timeout)');
+    }
     const fetchImpl = opsi.fetchImpl || fetch;
-    const timeoutMs = opsi.timeoutMs || 25000;
+    const timeoutMs = opsi.timeoutMs || 8000;
     try {
-        const text = await mintaModel(key, MODEL_UTAMA, prompt, maxTokens, fetchImpl, timeoutMs);
+        let text;
+        try {
+            text = await mintaModel(key, MODEL_UTAMA, prompt, maxTokens, fetchImpl, timeoutMs);
+        } catch (e) {
+            // 502/503 sesaat terukur sering pulih pada percobaan kedua
+            // yang juga cepat; ulangi sekali sebelum menyerah.
+            if (![502, 503].includes(e.status)) throw e;
+            text = await mintaModel(key, MODEL_UTAMA, prompt, maxTokens, fetchImpl, timeoutMs);
+        }
         return { text, model: 'nvidia-' + MODEL_UTAMA };
     } catch (e) {
+        if (e.name === 'TimeoutError' || e.name === 'AbortError') {
+            // Model menggantung: jangan tahan pesan berikutnya juga.
+            putusSampai = Date.now() + JEDA_PUTUS_MS;
+            throw new Error('NVIDIA timeout ' + Math.round(timeoutMs / 1000) + ' detik');
+        }
         // Model utama hilang/ditolak katalog: coba cadangan sekali.
         // 401/403/429 tidak dicoba ulang — key/kuota, bukan model.
         if ([400, 404, 410].includes(e.status)) {
@@ -93,4 +113,6 @@ async function tanyaNvidia(prompt, maxTokens, opsi = {}) {
     }
 }
 
-module.exports = { tanyaNvidia, adaKeyNvidia, bacaKeyNvidia, keyValid, bersihkanJawaban, MODEL_UTAMA, MODEL_CADANGAN, ENDPOINT };
+function resetPutus() { putusSampai = 0; }
+
+module.exports = { tanyaNvidia, adaKeyNvidia, bacaKeyNvidia, keyValid, bersihkanJawaban, resetPutus, MODEL_UTAMA, MODEL_CADANGAN, ENDPOINT };

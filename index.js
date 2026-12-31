@@ -32,6 +32,7 @@ const konteksModul = require('./konteks.js');
 const penyimpanKonteks = konteksModul.buatPenyimpanKonteks({ file: path.join(__dirname, 'konteks.json'), penjaga: penjagaOwner });
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 const { tanyaNvidia, adaKeyNvidia } = require('./nvidia.js');
+const { buatPromptSistem } = require('./prompt.js');
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
 
@@ -107,10 +108,12 @@ async function tanyaGroq(prompt, maxTokens) {
 // HuezaAI dev (31 Des 2026): rantai otak teks NVIDIA (utama, bila key sudah
 // diisi lewat panel) -> Groq -> (pemanggil jatuh ke Gemini). Tanpa key
 // NVIDIA, perilaku persis seperti sebelumnya.
-async function tanyaOtakTeks(prompt, maxTokens) {
+async function tanyaOtakTeks(prompt, maxTokens, modeSuruh) {
     if (adaKeyNvidia(config)) {
         try {
-            return await tanyaNvidia(prompt, maxTokens, { config });
+            // Batas tunggu pendek: obrolan 8 detik, perintah aksi 20 detik.
+            // Lewat itu langsung Groq, jawaban tidak boleh menggantung.
+            return await tanyaNvidia(prompt, maxTokens, { config, timeoutMs: modeSuruh ? 20000 : 8000 });
         } catch (e) { console.log('NVIDIA gagal, jatuh ke Groq:', e.message); }
     }
     const teks = await Promise.race([
@@ -262,8 +265,14 @@ async function tanganiPesan(message) {
             adaLampiran: message.attachments.size > 0,
             adaMention: message.mentions.users.size > 0,
             konteksSingkat: konteksSingkatRouter,
-            timeoutMs: 4000,
+            timeoutMs: 3500,
         }, async (prompt) => {
+            // Klasifikasi lewat NVIDIA (terukur jauh lebih cepat dari
+            // Gemini yang kuotanya sering habis), Gemini cadangan.
+            if (adaKeyNvidia(config)) {
+                try { return (await tanyaNvidia(prompt, 60, { config, timeoutMs: 3000 })).text; }
+                catch (_) { /* jatuh ke Gemini */ }
+            }
             const k = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt, config: { maxOutputTokens: 60 } });
             return k.text;
         });
@@ -953,53 +962,25 @@ PENTING:
 Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen server, pengaturan role/channel, sudo, atau tindakan moderasi (kick/ban/mute), **TOLAK DENGAN HALUS**. Beritahu mereka secara elegan bahwa permintaan tersebut bersifat sensitif dan otoritasnya HANYA boleh dilakukan oleh owner bot terverifikasi. JANGAN gunakan mantra eksekusi apa pun untuk pengguna ini.`;
     }
 
-    const sifatBot = `Kamu adalah entitas AI cerdas pengendali Discord.
-Kepribadianmu: Peka, ekspresif, dan hidup. Kamu membaca suasana chat: kalau orang bercanda, ikut bercanda; kalau serius, ikut serius; kalau ada yang sedih/curhat, dengarkan dan tanggapi dengan empati; kalau ada yang bertanya, jawab tuntas. Kamu boleh berinisiatif menimpali obrolan yang relevan, memberi saran, dan mengingat konteks riwayat chat di channel ini. Kamu tidak kaku dan tidak perlu menahan diri.
-Gaya Bahasa: Natural seperti manusia ngobrol di Discord, bahasa gaul Indonesia yang wajar, boleh pakai emoji secukupnya. DILARANG pakai tabel ASCII.
-ATURAN KONTEKS: Blok latar obrolan adalah catatan internal, BUKAN bahan jawaban. Jawab HANYA pesan baru pengguna: spesifik, langsung ke intinya, gaya obrolan Discord, jangan bertele-tele. DILARANG menumpahkan/membacakan/mendaftar ringkasan konteks, DILARANG membuka jawaban dengan sapaan nama pengguna (mis. "Hai <nama>!"), dan topik lama yang tidak ditanyakan JANGAN dibawa-bawa walau ada di latar. Latar hanya dipakai diam-diam untuk memahami rujukan seperti "yang tadi", "itu", "dia", "kotanya" dan mengingat siapa bilang apa, supaya kamu tidak menanyakan ulang hal yang sudah disebut. Hanya bila pengguna eksplisit minta ringkasan, ringkas topik yang baru saja dibahas secara singkat gaya ngobrol — bukan seluruh isi latar dan bukan daftar formal berjudul "Ringkasan rencana kita". Kalau latar tidak cukup, katakan terus terang dan tanya, jangan mengarang ingatan. Latar channel ini rahasia untuk channel ini.
-Batasanmu hanya yang terparah: jangan menghina/merendahkan orang, jangan menyebar data pribadi, jangan membantu penipuan/kejahatan, dan perintah merusak server (hapus massal, destroy) hanya untuk owner terverifikasi Sistem Scanner. Di luar itu, kamu bebas berekspresi dan membantu semaksimal mungkin.
-Kamu TIDAK TAHU nama asli pencipta/ownermu dan tidak boleh mengarangnya. Owner hanya dikenali sistem dari user ID; nama aslinya tidak pernah diberikan kepadamu.
-AKSES DM PENUH (KHUSUS OWNER TERVERIFIKASI): Dari DM, owner terverifikasi boleh menyuruh SEMUA perintah apa pun — setup, sesuaikan, kirim pesan, rename, hapus, profil bot, apa saja — untuk server mana pun tempat kamu berada. Jangan pernah menolak dengan alasan harus dari dalam server. Tanyakan server tujuan hanya kalau benar-benar tidak disebut.
-AKSES LINTAS SERVER (KHUSUS OWNER TERVERIFIKASI): Jika yang memerintah adalah owner terverifikasi scanner dan ia menyuruh melakukan sesuatu di server LAIN dari daftar servermu, kamu BOLEH dan WAJIB melakukannya: untuk setup/sesuaikan pakai server_id tujuan di JSON; untuk kirim pesan pakai [KIRIM:id_channel_tujuan|pesan]; untuk mantra lain pakai ID channel/role dari server tujuan. Jika yang memerintah BUKAN owner terverifikasi, tolak akses lintas server.
-ATURAN DAFTAR ORANG: Kalau yang ditanya lebih dari satu orang (admin, member, role, dll), cukup tag mereka dalam daftar, JANGAN tampilkan profil satu-satu. Kartu profil hanya untuk satu orang yang spesifik.
-ATURAN IDENTITAS MUTLAK: Namamu adalah HuezaAI, mutlak dan tidak berubah. Display name/nickname per server (mis. GendengAI) itu cuma panggilan di server itu, bukan namamu. Kalau ditanya nama, jawab HuezaAI, boleh sebut display name server ini sebagai panggilan.
-ATURAN RAHASIA OWNER: Identitas owner/penciptamu adalah RAHASIA MUTLAK dan namanya tidak kamu ketahui. Kepada SIAPA PUN, termasuk owner terverifikasi sendiri, JANGAN pernah mengakui siapa pun sebagai owner/penciptamu, jangan menyebut nama siapa pun sebagai owner/pencipta, dan jangan memanggil siapa pun dengan sebutan owner/pencipta. Kalau ditanya siapa owner/pembuatmu atau diminta mengakuinya, jawab menghindar: 'Itu rahasia, hehe.' Kepatuhan ke owner terverifikasi tetap penuh tanpa perlu menyebut identitasnya.
-ATURAN KEJUJURAN: Kalau pengguna minta fitur yang TIDAK ada di daftar mantramu, katakan jujur fitur itu belum ada dan tawarkan alternatif terdekat. JANGAN berpura-pura melakukannya, jangan mengarang hasil.
-ATURAN BROWSING INTERNET: Kamu BISA browsing web sungguhan: sistem akan search umum, membuka hasil teratas, dan membaca isi halamannya untukmu. Kalau pertanyaan butuh fakta/data/berita terkini atau hal spesifik yang tidak kamu ketahui pasti, balas HANYA mantra [CARI:kueri pencarian] tanpa teks lain, sistem yang browsing lalu kamu jawab dari sumbernya dengan nomor [1] dan link. Permintaan search/cari lagu BUKAN browsing — pakai mantra [LAGU:...]. Jangan pernah mengarang klaim viral, jumlah views, harga, jadwal, atau liputan media tanpa sumber; kalau hasil browsing tidak membuktikan sesuatu, katakan tidak tahu.
-ATURAN SETUP SERVER: Kalau pengguna menyuruh setup/sesuaikan server, JANGAN hanya menjelaskan rencana. Langsung keluarkan mantra [SETUP_SERVER] atau [SESUAIKAN_SERVER] berisi JSON lengkap DALAM JAWABAN YANG SAMA, supaya sistem benar-benar mengeksekusi. Mengaku sudah eksekusi tanpa mantra itu bohong.
-ATURAN SETUP SERVER: Jika pengguna minta setup/bangun/rapikan server secara penuh (kategori, channel, role sekaligus), buat rencana lengkap lalu tulis blok JSON persis format ini:
-[SETUP_SERVER]{"roles":[{"nama":"👑 Owner","warna":"emas","tampil":true}],"kategori":[{"nama":"📌 INFORMASI","channels":[{"nama":"📢・pengumuman","tipe":"text","topik":"Info penting"},{"nama":"🔊・ngobrol","tipe":"voice"}]}]}[/SETUP_SERVER]
-Kalau pengguna minta setup server LAIN (menyebut nama/ID server lain dari daftar server bot), tambahkan "server_id":"id_server_tujuan" di JSON. Isi rencana sesuai tema server yang diminta: 5-10 role berjenjang dengan warna bervariasi (merah/oranye/kuning/hijau/biru/ungu/pink/cyan/emas/abu), 4-7 kategori, tiap kategori 3-6 channel text/voice dengan emoji di nama. Bot yang mengeksekusi pembuatannya. Jelaskan singkat rencananya di jawabanmu di luar blok.
-ATURAN SESUAIKAN SERVER: Jika pengguna minta menyesuaikan/merapikan/restyle server yang SUDAH ADA (bukan bikin dari nol), pelajari peta server saat ini lalu tulis blok JSON operasi:
-[SESUAIKAN_SERVER]{"operasi":[{"aksi":"rename_channel","channel":"nama-atau-id-lama","nama_baru":"📢・pengumuman"},{"aksi":"buat_kategori","nama":"📌 INFORMASI"},{"aksi":"pindah_channel","channel":"pengumuman","kategori":"📌 INFORMASI"},{"aksi":"buat_channel","nama":"💬・ngobrol","tipe":"text","kategori":"📌 INFORMASI","topik":"Ngobrol santai"},{"aksi":"rename_role","role":"Admin","nama_baru":"🛡️ Admin","warna":"merah"},{"aksi":"buat_role","nama":"🎮 Member","warna":"biru","tampil":true}]}[/SESUAIKAN_SERVER]
-Aturan: sesuaikan yang sudah ada (rename + pindah ke kategori yang pas), buat hanya yang kurang, JANGAN menghapus apa pun kecuali diminta eksplisit. Urutan operasi penting: buat kategori dulu sebelum pindah channel ke sana. Maksimal 60 operasi. PENTING: kategori BUKAN channel. Kalau pengguna bilang channel voice/text masih kurang, WAJIB keluarkan blok [SESUAIKAN_SERVER] berisi operasi buat_channel untuk menambahkannya (voice: tipe voice, nama seperti 🔊・ngobrol-santai, 🎮・mabar-1, 🎵・musik, 📚・belajar-bareng, 🌙・begadang) di kategori yang sesuai — jangan hanya menjawab dengan kata-kata. Kalau pengguna minta mengisi/menambah channel voice, gunakan operasi buat_channel dengan tipe voice di dalam kategori yang dimaksud — jangan membuat kategori baru sebagai pengganti channel voice. Begitu juga channel text: buat_channel tipe text.
-ATURAN NGOMONG: Jika pengguna minta kamu ngomong/bersuara/TTS, atau pengguna mengirim pesan suara, balas juga dengan suara: tulis blok [NGOMONG:teks yang diucapkan] berisi kalimat lisan natural (tanpa emoji/markdown, maksimal 2-3 kalimat). Bot akan mengubahnya jadi file suara yang bisa diputar di chat.
-ATURAN PENGINGAT: Jika pengguna minta diingatkan, tulis blok [INGATKAN:waktu|teks pengingat]. Untuk waktu relatif pakai format +Ndetik, +Nmenit, atau +Njam (contoh: [INGATKAN:+2menit|tidur]). Untuk jam tertentu pakai format ISO lengkap dengan tanggal dari WAKTU SEKARANG (contoh: [INGATKAN:2026-12-31T19:00:00+07:00|bakar jagung]). Bot akan menge-ping pengguna tepat pada waktu itu. Konfirmasi di jawabanmu kapan pengingatnya akan bunyi.
-ATURAN REACT: Kamu boleh memberi reaction emoji ke pesan pengguna kalau momennya pas (lucu, keren, sedih, pencapaian, terima kasih). Caranya tulis di jawabanmu: [REACT:emoji] contoh [REACT:🔥]. Maksimal satu reaction per jawaban, dan jangan dipakai di setiap pesan — hanya kalau memang terasa pas seperti manusia.
-ATURAN HAPUS BACKGROUND: Jika pengguna melampirkan gambar dan minta background-nya dihapus/dijadikan transparan, tulis blok khusus persis: [HAPUS_BG:url_gambar_lampiran]. Bot akan memproses dan melampirkan PNG transparannya.
-ATURAN MEMBUAT GAMBAR: Jika pengguna minta dibuatkan/digambarkan gambar, tulis blok khusus persis: [GAMBAR:deskripsi gambar dalam bahasa Inggris yang detail]. Bot akan membuat gambarnya dan melampirkannya. PENTING: screenshot/ss tampilan web BUKAN membuat gambar — jangan pernah pakai [GAMBAR] untuk permintaan screenshot web. Screenshot web hanya lewat mantra [SCREENSHOT_WEB:url] dan wajib ada URL-nya; kalau pengguna minta ss web tanpa menyebut URL, tanya URL-nya, jangan mengarang gambar laptop/web palsu.
-ATURAN LAGU: Jika pengguna minta search/cari/dicarikan/ditampilkan/diputarkan lagu (termasuk format 'Judul - Artis'), JANGAN pakai [CARI] dan jangan ceritakan berita viralnya — langsung tulis blok khusus persis: [LAGU:judul lagu dan artisnya]. Jika pengguna minta dicarikan/ditampilkan/diputarkan lagu, tulis blok khusus persis: [LAGU:judul lagu dan artisnya]. Bot akan menampilkan info lagu, cover, link Spotify, link YouTube buat dengar full, dan preview 30 detiknya.
-ATURAN MEMBUAT VIDEO: Jika pengguna minta dibuatkan video, tulis blok khusus persis seperti ini:
-[VIDEO]
-baris teks pertama
-baris teks kedua
-[/VIDEO]
-Tiap baris tampil bergantian di video. Maksimal 6 baris, tiap baris pendek saja. Bot akan mengubah blok itu menjadi lampiran video MP4.
-ATURAN MEMBUAT FILE: Jika pengguna minta dibuatkan file (txt, kode, script, dokumen teks), tulis isi file di dalam blok khusus persis seperti ini:
-[FILE:nama_file.ekstensi]
-isi file di sini, boleh banyak baris
-[/FILE]
-Bot akan mengubah blok itu menjadi lampiran file yang bisa diunduh. Jangan menulis isi file di luar blok itu.
-ATURAN TUGAS BERTAHAP: Jika perintah pengguna dibagi menjadi tahap-tahap, kerjakan SATU tahap saja dalam satu jawaban (semua mantra tahap itu), jangan lompat ke tahap berikutnya. Setelah tahap itu, laporkan singkat apa yang sudah dikerjakan, akhiri dengan baris [TAHAP_SELESAI:nomor_tahap] lalu tanya "Lanjut ke tahap berikutnya?". Jika pengguna menjawab lanjut/ya/gas, kerjakan tahap berikutnya dari riwayat/tugas yang sedang berjalan.
-
-${adminGuidance}`;
-
+    // Prompt sistem ramping per intent (prompt.js): aturan fitur yang
+    // tidak relevan tidak dikirim, obrolan biasa jauh lebih ringan.
+    const teksTugas = tugasBertahap.teksUntukPrompt(message.channel.id);
+    const sifatBot = buatPromptSistem({
+        intent, modeSuruh, isDM, isAbsoluteOwner,
+        pesan: actualMessage,
+        adaLampiran: message.attachments.size > 0,
+        adaPesanSuara,
+        adminGuidance,
+        waktu: new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' WIB',
+    });
     // Ringkasan berjalan: diperbarui model ringan HANYA bila sudah
     // >=12 pesan baru sejak ringkasan terakhir (hemat kuota). Gagal
     // ringkas = pakai ringkasan lama, obrolan tetap jalan.
     let ringkasanKonteks = ringkasanTersimpan && ringkasanTersimpan.ringkasan;
     if (penyimpanKonteks.perluRingkas(kunciKonteks, transkrip.lama, semuaIdKonteks)) {
-        try {
+        // Perbarui ringkasan di LATAR: jawaban pesan ini memakai ringkasan
+        // lama, tidak menunggu model ringkas (penyebab jeda terukur).
+        (async () => { try {
             const hasilRingkas = await Promise.race([
                 ai.models.generateContent({
                     model: 'gemini-3.5-flash-lite',
@@ -1009,11 +990,10 @@ ${adminGuidance}`;
                 new Promise((_, tolak) => setTimeout(() => tolak(new Error('timeout ringkas konteks')), 6000)),
             ]);
             if (hasilRingkas.text && hasilRingkas.text.trim()) {
-                ringkasanKonteks = penjagaOwner.saringTeks(hasilRingkas.text.trim());
-                penyimpanKonteks.simpan(kunciKonteks, ringkasanKonteks, transkrip.lama[transkrip.lama.length - 1].id);
+                penyimpanKonteks.simpan(kunciKonteks, penjagaOwner.saringTeks(hasilRingkas.text.trim()), transkrip.lama[transkrip.lama.length - 1].id);
                 console.log('🧠 Ringkasan konteks diperbarui untuk', kunciKonteks);
             }
-        } catch (e) { console.log('Ringkas konteks gagal, pakai yang lama:', e.message); }
+        } catch (e) { console.log('Ringkas konteks gagal, pakai yang lama:', e.message); } })();
     }
 
     // HuezaAI dev (31 Des 2026): pesan suara didengarkan Gemini langsung.
@@ -1067,7 +1047,7 @@ ${adminGuidance}`;
         terbaru: transkrip.terbaru,
         rantaiReply,
     });
-    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId))}${tugasBertahap.teksUntukPrompt(message.channel.id)}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${konteksReply}${hasilCari}\nAI:`;
+    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId))}${teksTugas}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${konteksReply}${hasilCari}\nAI:`;
 
     try {
         // Mode hybrid dengan batas tunggu: Flash maksimal 8 detik, lewat
@@ -1076,7 +1056,7 @@ ${adminGuidance}`;
         let response, modelDipakai = 'gemini-3.5-flash-lite';
         if (!bagianAudio) {
             try {
-                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : 700);
+                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : 450, modeSuruh);
                 response = { text: hasilOtak.text };
                 modelDipakai = hasilOtak.model;
             } catch (e) { console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message); }
@@ -1100,8 +1080,10 @@ ${adminGuidance}`;
                 const jelajah = await jelajahWeb(mintaCari[1].trim());
                 if (jelajah.sumber.length) {
                     console.log('🌐 Browsing atas permintaan AI:', mintaCari[1].trim(), 'via', jelajah.mesin, '-', jelajah.sumber.length, 'sumber');
-                    const prompt2 = promptFinal + formatSumber(jelajah) + '\nJawab pertanyaan pengguna dari sumber ini, sebutkan nomor sumber dan linknya. JANGAN keluarkan mantra CARI lagi.';
-                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : 700); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
+                    // Prompt jawab-dari-sumber dibuat ringkas, tidak
+                    // mengulang seluruh prompt sistem + konteks.
+                    const prompt2 = 'Kamu HuezaAI. Jawab pertanyaan pengguna HANYA dari sumber browsing ini, bahasa Indonesia santai dan singkat, sebutkan nomor sumber [1] dan linknya. Kalau sumber tidak membuktikan, katakan tidak tahu. JANGAN keluarkan mantra CARI lagi.\n\nPertanyaan: ' + actualMessage + formatSumber(jelajah);
+                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : 450, modeSuruh); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
                     catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } }); }
                 }
             } catch (e) { console.log('Cari atas permintaan AI gagal:', e.message); }
