@@ -1,0 +1,15 @@
+node_modules/
+config.json
+groq-key.txt
+groq-key.txt.bak-panel
+.env
+.env.*
+*.log
+panel-web/
+xp.json
+profil-user.json
+pengingat.json
+pantauan-web.json
+tugas-bertahap.json
+antispam.json
+voice-state.json
