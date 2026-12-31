@@ -47,7 +47,7 @@ const videoLirik = require('./video.js');
         const editan = []; const terkirim = [];
         const pesanPalsu = {
             attachments: { first: () => ({ id: '123', name: 'countdown.gif', url: 'https://cdn.example/countdown.gif' }) },
-            edit: async (payload) => { editan.push({ ...payload.embeds[0].toJSON(), lampiranDipertahankan: !!(payload.attachments && payload.attachments[0] && payload.attachments[0].id === '123' && payload.attachments[0].filename === 'countdown.gif') }); },
+            edit: async (payload) => { editan.push({ ...payload.embeds[0].toJSON(), lampiranTidakDisebut: !('attachments' in payload) && !payload.files }); },
             channel: { send: async (payload) => { terkirim.push(payload.content); } },
         };
         const entri = countdown.mulaiCountdownLive(pesanPalsu, EmbedBuilder, pilihan, { intervalMs: () => 400 });
@@ -56,7 +56,7 @@ const videoLirik = require('./video.js');
         const detikTerlihat = editan.map(e => (e.fields || []).find(f => /Detik/.test(f.name))?.value);
         return editan.length >= 3
             && /LIVE/.test(editan[0].description)
-            && editan.every(e => !e.image) && editan.every(e => e.lampiranDipertahankan)
+            && editan.every(e => !e.image) && editan.every(e => e.lampiranTidakDisebut)
             && new Set(detikTerlihat).size >= 2
             && /Waktunya tiba/.test(editan[editan.length - 1].description)
             && terkirim.length === 1 && /Waktunya tiba/.test(terkirim[0])
@@ -118,19 +118,20 @@ const videoLirik = require('./video.js');
         const idxGanti = editan.findIndex(e => e.files && e.files[0] && e.files[0].buf.toString() === 'GIF89a-baru');
         const ganti = editan[idxGanti];
         const sesudah = editan.slice(idxGanti + 1);
-        // Edit sebelum penggantian menyebut ID dari URL embed (999);
-        // edit penggantian mengunggah file baru; edit sesudahnya
-        // menyebut ID lampiran baru (222) + filename. GIF lampiran
-        // terpisah, embed tanpa gambar (edit per detik tidak boleh
-        // me-remount gambar di klien).
+        // Edit sebelum/sesudah penggantian TIDAK menyebut attachments
+        // (PATCH tanpa kunci itu mempertahankan lampiran; menyebutnya
+        // tiap detik membuat klien me-reload gambar dan berhenti di
+        // placeholder gradien — screenshot Hapis 1 Jan 2027 00.23).
+        // Edit penggantian mengunggah file baru. GIF lampiran
+        // terpisah, embed tanpa gambar.
         const sebelum = editan.slice(0, idxGanti);
         return renderDipanggil >= 1 && !!ganti
             && sebelum.length >= 1
-            && sebelum.every(e => e.attachments && e.attachments[0] && e.attachments[0].id === '999' && e.attachments[0].filename === 'countdown.gif')
+            && sebelum.every(e => !('attachments' in e) && !e.files)
             && !ganti.embeds[0].toJSON().image
             && sesudah.length >= 1
             && sesudah.every(e => !e.embeds[0].toJSON().image
-                && e.attachments && e.attachments[0] && e.attachments[0].id === '222' && e.attachments[0].filename === 'countdown.gif')
+                && !('attachments' in e) && !e.files)
             && countdown.jumlahLive() === 0;
     });
     await tes('Percantik: emoji beda per fungsi channel', async () => {

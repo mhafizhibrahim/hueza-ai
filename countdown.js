@@ -1,4 +1,4 @@
-// HuezaAI (31 Des 2026): countdown fleksibel dengan GIF animasi lokal
+// HuezaAI: countdown fleksibel dengan GIF animasi lokal
 // (SVG -> sharp -> encoder GIF sendiri), tanpa API eksternal.
 // Target bisa durasi ("10 menit"), tahun baru ("2028"), atau tanggal/jam
 // tertentu ("besok jam 7", "17 Agustus 2027"). Tanpa argumen: tahun baru
@@ -329,7 +329,6 @@ function bungkusSubBlok(data) {
     bagian.push(Buffer.from([0]));
     return Buffer.concat(bagian);
 }
-const INDEKS_TRANSPARAN = 255;
 function encodeGif(frames, lebar, tinggi, tundaCs, palet) {
     const kepala = Buffer.alloc(13);
     kepala.write('GIF89a', 0, 'ascii');
@@ -339,17 +338,15 @@ function encodeGif(frames, lebar, tinggi, tundaCs, palet) {
         Buffer.from([0x21, 0xff, 11]), Buffer.from('NETSCAPE2.0', 'ascii'),
         Buffer.from([3, 1, 0, 0, 0]),
     ]);
-    // Palet 255 warna + 1 indeks transparan di posisi 255 untuk
-    // frame-differencing: piksel yang sama dengan frame sebelumnya
-    // ditulis transparan (disposal 1 = frame sebelumnya dipertahankan),
-    // jadi GIF per-detik jauh lebih kecil dan klien Discord tidak
-    // berhenti di placeholder gradien saat memuatnya (laporan Hapis
-    // 1 Jan 2027: gambar hanya gradien kosong).
-    const paletPenuh = [...palet.slice(0, 255)];
+    // Frame PENUH tanpa transparansi/differencing (perintah Hapis
+    // 1 Jan 2027: yang nggak gagal dulu). Format paling kompatibel:
+    // tiap frame berdiri sendiri, tidak bergantung komposit frame
+    // sebelumnya di klien/proxy Discord.
+    const paletPenuh = [...palet.slice(0, 256)];
     while (paletPenuh.length < 256) paletPenuh.push([0, 0, 0]);
     const bagian = [kepala, Buffer.from(paletPenuh.flat()), loop];
     for (const frame of frames) {
-        const gce = Buffer.from([0x21, 0xf9, 4, (1 << 2) | 1, tundaCs & 255, (tundaCs >> 8) & 255, INDEKS_TRANSPARAN, 0]);
+        const gce = Buffer.from([0x21, 0xf9, 4, 1 << 2, tundaCs & 255, (tundaCs >> 8) & 255, 0, 0]);
         const desc = Buffer.alloc(10);
         desc[0] = 0x2c; desc.writeUInt16LE(lebar, 5); desc.writeUInt16LE(tinggi, 7);
         bagian.push(gce, desc, Buffer.from([8]), bungkusSubBlok(lzwGif(frame)));
@@ -358,35 +355,7 @@ function encodeGif(frames, lebar, tinggi, tundaCs, palet) {
     return Buffer.concat(bagian);
 }
 
-// --- Gambar frame SVG: langit malam, bintang, kembang api, angka countdown ---
-function acak(seed) { let s = seed; return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; }
-const BINTANG = (() => { const r = acak(2027); return Array.from({ length: 90 }, () => ({ x: r() * 800, y: r() * 300, r: 0.8 + r() * 1.8, fase: r() * 6.28 })); })();
-const LEDAKAN = [
-    { x: 120, y: 110, warna: '#ffd166', mulai: 0 },
-    { x: 680, y: 90, warna: '#ef476f', mulai: 8 },
-    { x: 400, y: 70, warna: '#06d6a0', mulai: 16 },
-    { x: 240, y: 150, warna: '#4cc9f0', mulai: 22 },
-    { x: 580, y: 160, warna: '#f72585', mulai: 4 },
-];
-function kembangApi(frame) {
-    let s = '';
-    for (const L of LEDAKAN) {
-        const t = ((frame - L.mulai) % 30 + 30) % 30;
-        if (t > 18) continue;
-        const radius = 8 + t * 5.2;
-        const op = Math.max(0, 1 - t / 18);
-        for (let i = 0; i < 22; i++) {
-            const sudut = (i / 22) * Math.PI * 2 + L.x;
-            const x = L.x + Math.cos(sudut) * radius;
-            const y = L.y + Math.sin(sudut) * radius + t * t * 0.12;
-            s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(2.6 - t * 0.09).toFixed(2)}" fill="${L.warna}" opacity="${op.toFixed(2)}"/>`;
-            const x2 = L.x + Math.cos(sudut) * radius * 0.62;
-            const y2 = L.y + Math.sin(sudut) * radius * 0.62 + t * t * 0.08;
-            s += `<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="1.4" fill="#ffffff" opacity="${(op * 0.8).toFixed(2)}"/>`;
-        }
-    }
-    return s;
-}
+// --- Gambar frame SVG: kotak angka sederhana ala tickcounter ---
 const dua = (n) => String(n).padStart(2, '0');
 const lolosXml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -399,43 +368,35 @@ function normalisasiPilihan(pilihan, sekarang) {
 }
 
 function svgFrame(frame, sisa, info) {
-    // Bintang statis (opacity tetap per bintang): kerlap-kerlip membuat
-    // hampir semua piksel berubah tiap frame dan menggemukkan GIF.
-    const bintang = BINTANG.map(b => `<circle cx="${b.x.toFixed(0)}" cy="${b.y.toFixed(0)}" r="${b.r.toFixed(1)}" fill="#ffffff" opacity="${(0.35 + 0.6 * Math.abs(Math.sin(b.fase))).toFixed(2)}"/>`).join('');
-    // Kotak menyesuaikan skala sisa waktu: durasi pendek tidak perlu kotak hari.
+    // Gaya kotak angka sederhana ala tickcounter (perintah Hapis
+    // 1 Jan 2027: keandalan tampil di atas keindahan). Warna datar,
+    // tanpa gradien/bintang/kembang api: frame penuh tetap kecil
+    // dan angka besar kontras tinggi selalu terbaca.
     let kotak;
     if (sisa.hari > 0) kotak = [[String(sisa.hari), 'HARI'], [dua(sisa.jam), 'JAM'], [dua(sisa.menit), 'MENIT'], [dua(sisa.detik), 'DETIK']];
     else if (sisa.jam > 0) kotak = [[dua(sisa.jam), 'JAM'], [dua(sisa.menit), 'MENIT'], [dua(sisa.detik), 'DETIK']];
     else if (sisa.menit > 0) kotak = [[dua(sisa.menit), 'MENIT'], [dua(sisa.detik), 'DETIK']];
     else kotak = [[dua(sisa.detik), 'DETIK']];
-    const lebarKotak = 132, jarak = 20;
+    const lebarKotak = 150, jarak = 18;
     const totalLebar = kotak.length * lebarKotak + (kotak.length - 1) * jarak;
     const mulaiX = (800 - totalLebar) / 2;
-    const denyut = 1 + 0.012 * Math.sin(frame / 3);
     const kotakSvg = kotak.map(([angka, label], i) => {
         const x = mulaiX + i * (lebarKotak + jarak);
-        const ukuranAngka = angka.length <= 2 ? 54 : angka.length === 3 ? 46 : angka.length === 4 ? 38 : 32;
-        const terakhir = i === kotak.length - 1;
-        return `<g transform="translate(${x + 66} 300) scale(${terakhir ? denyut.toFixed(3) : 1}) translate(${-66} -62)">
-            <rect x="0" y="0" width="132" height="124" rx="18" fill="#141b3d" fill-opacity="0.88" stroke="${terakhir ? '#ffd166' : '#3a4a8f'}" stroke-width="2"/>
-            <text x="66" y="66" font-family="DejaVu Sans" font-size="${ukuranAngka}" font-weight="bold" fill="#ffffff" text-anchor="middle">${angka}</text>
-            <text x="66" y="100" font-family="DejaVu Sans" font-size="17" letter-spacing="3" fill="#9db4ff" text-anchor="middle">${label}</text>
+        const ukuranAngka = angka.length <= 2 ? 72 : angka.length === 3 ? 58 : angka.length === 4 ? 46 : 38;
+        return `<g>
+            <rect x="${x}" y="170" width="150" height="150" rx="14" fill="#ffffff" stroke="#888888" stroke-width="2"/>
+            <text x="${x + 75}" y="262" font-family="DejaVu Sans" font-size="${ukuranAngka}" font-weight="bold" fill="#111111" text-anchor="middle">${angka}</text>
+            <text x="${x + 75}" y="300" font-family="DejaVu Sans" font-size="19" letter-spacing="3" fill="#555555" text-anchor="middle">${label}</text>
         </g>`;
     }).join('');
     const judul = lolosXml(info.judul);
-    const ukuranJudul = judul.length <= 16 ? 40 : judul.length <= 24 ? 33 : judul.length <= 34 ? 27 : 22;
+    const ukuranJudul = judul.length <= 16 ? 42 : judul.length <= 24 ? 34 : judul.length <= 34 ? 28 : 23;
     return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450">
-        <defs><linearGradient id="langit" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#05071f"/><stop offset="0.6" stop-color="#101a4d"/><stop offset="1" stop-color="#2b1055"/>
-        </linearGradient></defs>
-        <rect width="800" height="450" fill="url(#langit)"/>
-        ${bintang}
-        <circle cx="712" cy="58" r="26" fill="#f4f1de"/><circle cx="700" cy="50" r="22" fill="#0a0f33"/>
-        ${kembangApi(frame)}
-        <text x="400" y="88" font-family="DejaVu Sans" font-size="${ukuranJudul}" font-weight="bold" fill="#ffd166" text-anchor="middle">${judul}</text>
-        <text x="400" y="124" font-family="DejaVu Sans" font-size="19" fill="#cdd7ff" text-anchor="middle">${lolosXml(info.subjudul)}</text>
+        <rect width="800" height="450" fill="#e6eeff"/>
+        <text x="400" y="82" font-family="DejaVu Sans" font-size="${ukuranJudul}" font-weight="bold" fill="#005c17" text-anchor="middle">${judul}</text>
+        <text x="400" y="122" font-family="DejaVu Sans" font-size="20" fill="#333333" text-anchor="middle">${lolosXml(info.subjudul)}</text>
         ${kotakSvg}
-        <text x="400" y="428" font-family="DejaVu Sans" font-size="16" fill="#8fa3e8" text-anchor="middle">HuezaAI • ${lolosXml(info.labelTarget)}</text>
+        <text x="400" y="392" font-family="DejaVu Sans" font-size="18" fill="#555555" text-anchor="middle">HuezaAI • ${lolosXml(info.labelTarget)}</text>
     </svg>`;
 }
 
@@ -448,7 +409,7 @@ async function buatGifCountdown(sekarang = Date.now(), pilihan, opsi = {}) {
     const JUMLAH_FRAME = opsi.frame || 30; // bawaan: 30 frame x 100ms = 3 detik
     const tundaCs = opsi.tundaCs || 10;
     const langkahMs = opsi.langkahMs || 100;
-    const lebar = opsi.lebar || 800;
+    const lebar = opsi.lebar || 640;
     const tinggi = Math.round(lebar * 450 / 800);
     const frameRgb = [];
     for (let f = 0; f < JUMLAH_FRAME; f++) {
@@ -464,7 +425,7 @@ async function buatGifCountdown(sekarang = Date.now(), pilihan, opsi = {}) {
             sampel.push([fr.data[i], fr.data[i + 1], fr.data[i + 2]]);
         }
     }
-    const palet = paletAdaptif(sampel);
+    const palet = paletAdaptif(sampel, 48);
     const petakan = pemetaPalet(palet);
     const frames = frameRgb.map(fr => {
         const piksel = new Uint8Array(fr.width * fr.height);
@@ -473,15 +434,8 @@ async function buatGifCountdown(sekarang = Date.now(), pilihan, opsi = {}) {
         }
         return piksel;
     });
-    // Frame-differencing: piksel sama dengan frame komposit sebelumnya
-    // jadi transparan. Latar/judul/kotak statis tidak ditulis ulang
-    // 65 kali — ukuran GIF turun drastis.
-    for (let f = frames.length - 1; f >= 1; f--) {
-        const kini = frames[f], sebelum = frames[f - 1];
-        for (let j = 0; j < kini.length; j++) {
-            if (kini[j] === sebelum[j]) kini[j] = INDEKS_TRANSPARAN;
-        }
-    }
+    // Tanpa frame-differencing/transparansi: frame penuh semua.
+    // Desain kotak angka datar membuat LZW tetap kecil.
     return encodeGif(frames, lebar, tinggi, tundaCs, palet);
 }
 
@@ -629,12 +583,14 @@ function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
     const bisaGantiGif = () => Boolean(buatLampiran && gifBerakhirPada);
     const payloadEdit = (embed, lampiranBaru) => {
         if (lampiranBaru) return { embeds: [embed], files: [lampiranBaru], attachments: [] };
-        // Pertahankan lampiran GIF dengan menyebut ID + filename-nya.
-        // GIF adalah lampiran terpisah (bukan gambar embed), jadi edit
-        // per detik tidak me-remount gambar di klien Discord.
-        return lampiranAsli
-            ? { embeds: [embed], attachments: [{ id: String(lampiranAsli.id), filename: info.namaFile }] }
-            : { embeds: [embed] };
+        // Edit HANYA embed, JANGAN menyebut attachments sama sekali.
+        // Terbukti eksperimen REST 1 Jan 2027: PATCH tanpa kunci
+        // attachments mempertahankan lampiran lama. Menyebut
+        // attachments:[{id,filename}] tiap detik membuat klien
+        // Discord me-reload gambar tiap edit dan berhenti di
+        // placeholder gradien kosong (screenshot Hapis 00.23),
+        // padahal GIF dari proxy Discord utuh berisi angka.
+        return { embeds: [embed] };
     };
     const urlGambarKini = () => null;
     let dimatikan = false;
