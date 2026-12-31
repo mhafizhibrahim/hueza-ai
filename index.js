@@ -18,7 +18,7 @@ const { klasemen } = require('./klasemen.js');
 const komunitas = require('./komunitas.js');
 const kataKunci = require('./kata-kunci.js');
 const { namaModernChannel } = require('./percantik.js');
-const { buatVideo } = require('./video.js');
+const { buatVideo, deteksiVideoLirik } = require('./video.js');
 const { cariLagu, cariYoutube, deteksiPermintaanLagu } = require('./spotify.js');
 const { buatPantauWeb } = require('./pantau-web.js');
 const { screenshotWeb } = require('./browser-web.js');
@@ -296,6 +296,40 @@ async function tanganiPesan(message) {
         }
     }
 
+
+    // HuezaAI dev (31 Des 2026): video lirik multi-gaya langsung tanpa AI.
+    // "-ai video lirik v6 tema hitam durasi 3: baris 1 | baris 2",
+    // gaya v1-v7 (karaoke/neon/minimalis/retro/sinematik/pop/lofi),
+    // tema hitam/putih, durasi detik per baris, duet dua penyanyi,
+    // foto latar dari lampiran. Render lokal, narasi + musik sintetis.
+    if (intent === 'VIDEO_LIRIK') {
+        const minta = deteksiVideoLirik(actualMessage) || { gaya: 'karaoke', baris: [] };
+        if (!minta.baris.length)
+            return message.reply('🎬 Video lirik gaya: **v1** karaoke, **v2** neon, **v3** minimalis, **v4** retro, **v5** sinematik, **v6** pop, **v7** lofi. Bisa tambah `tema hitam`/`tema putih`, `durasi 3` (detik per baris), `duet Nama1 & Nama2`, atau `foto` + lampirkan foto buat latar. Contoh: `-ai video lirik v6 tema hitam durasi 3: halo dunia | selamat malam` (maks 6 baris, pisahkan pakai `|`).');
+        const lampiranFoto = [...message.attachments.values()]
+            .find(a => (a.contentType || '').startsWith('image/') && a.size <= 8 * 1024 * 1024);
+        if (minta.foto && !lampiranFoto)
+            return message.reply('🎬 Gaya foto butuh foto latar: lampirkan fotonya bareng perintah, mis. `-ai video lirik foto: halo dunia | selamat malam` + foto.');
+        try {
+            await message.channel.sendTyping().catch(() => {});
+            let fotoBuffer = null;
+            if (lampiranFoto) {
+                const resFoto = await fetch(lampiranFoto.url);
+                if (!resFoto.ok) throw new Error('unduh foto HTTP ' + resFoto.status);
+                fotoBuffer = Buffer.from(await resFoto.arrayBuffer());
+            }
+            const buf = await buatVideo(minta.baris, minta.gaya, {
+                tema: minta.tema, durasiBaris: minta.durasiBaris,
+                duet: minta.duet, fotoBuffer,
+            });
+            console.log('🎬 Video lirik gaya', minta.gaya, minta.tema || '', minta.duet ? 'duet ' + minta.duet.join(' & ') : '', fotoBuffer ? 'foto' : '', '-', minta.baris.length, 'baris,', buf.length, 'byte');
+            const label = [minta.gayaDiminta || minta.gaya, minta.tema ? 'tema ' + minta.tema : '', minta.duet ? 'duet ' + minta.duet.join(' & ') : '', fotoBuffer ? 'foto latar' : ''].filter(Boolean).join(', ');
+            return message.reply({ content: `🎬 Video lirik **${label}** jadi!`, files: [new AttachmentBuilder(buf, { name: `hueza-video-${minta.gaya}.mp4` })] });
+        } catch (e) {
+            console.log('Gagal buat video lirik:', e.message);
+            return message.reply('🎬 Videonya gagal dibuat, coba lagi sebentar ya.');
+        }
+    }
 
     // HuezaAI dev (31 Des 2026): permintaan lagu langsung ke Spotify,
     // sebelum klasifikasi maksud dan web search berita. "search Dahlia -
@@ -1290,11 +1324,11 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             lampiranFile.push(new AttachmentBuilder(Buffer.from(isi.replace(/^\n|\n$/g, ''), 'utf8'), { name: namaBersih }));
             return `📎 File **${namaBersih}** terlampir di bawah.`;
         });
-        const blokVideo = ans.match(/\[VIDEO\]([\s\S]*?)\[\/VIDEO\]/);
+        const blokVideo = ans.match(/\[VIDEO(?::([a-z]+))?\]([\s\S]*?)\[\/VIDEO\]/i);
         if (blokVideo) {
             ans = ans.replace(blokVideo[0], '🎬 Video terlampir di bawah.').trim();
             try {
-                const bufVideo = await buatVideo(blokVideo[1].split('\n'));
+                const bufVideo = await buatVideo(blokVideo[2].split('\n'), blokVideo[1]);
                 lampiranFile.push(new AttachmentBuilder(bufVideo, { name: 'hueza-video.mp4' }));
             } catch (e) { console.log('Gagal buat video:', e.message); ans += '\n(Maaf, videonya gagal dibuat.)'; }
         }

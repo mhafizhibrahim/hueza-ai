@@ -12,6 +12,7 @@ const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPe
 const nvidia = require('./nvidia.js');
 const { cariGambar, deteksiCariGambar, kueriDewasa, saringHasil, buatEmbedGaleri } = require('./cari-gambar.js');
 const { buatPromptSistem } = require('./prompt.js');
+const videoLirik = require('./video.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -353,6 +354,30 @@ const { buatPromptSistem } = require('./prompt.js');
             && embeds.length === data.hasil.length
             && new Set(embeds.map(e => e.url)).size === 1
             && embeds.every(e => e.image && e.image.url);
+    });
+    await tes('Video lirik: deteksi gaya v1-v7/tema/durasi/duet/foto + rute', async () => {
+        const frames = videoLirik.GAYA.map(g => videoLirik.frameSvg(g, 'halo dunia', 1, 3, 0.3, 1));
+        const d1 = videoLirik.deteksiVideoLirik('video lirik v6 tema hitam durasi 3: halo | dunia');
+        const d2 = videoLirik.deteksiVideoLirik('video lirik karaoke duet Rani & Budi: satu | dua');
+        const d3 = videoLirik.deteksiVideoLirik('video lirik foto tema putih: halo');
+        return d1.gaya === 'pop' && d1.tema === 'hitam' && d1.durasiBaris === 3
+            && d2.duet.join('&') === 'Rani&Budi' && d3.foto && d3.tema === 'putih'
+            && videoLirik.deteksiVideoLirik('video lirik: halo').gaya === 'karaoke'
+            && videoLirik.deteksiVideoLirik('video kucing lucu') === null
+            && router.ruteCepat('video lirik v7: halo', {}).intent === 'VIDEO_LIRIK'
+            && router.ruteCepat('jangan buat video lirik neon: halo', {}).intent === 'NGOBROL'
+            && videoLirik.GAYA.length === 7 && new Set(frames).size === 7
+            && frames.every(f => f.includes('halo') && f.includes('dunia'))
+            && videoLirik.frameSvg('pop', 'halo', 1, 3, 0.3, 1, { tema: 'hitam' }) !== frames[5]
+            && videoLirik.frameSvg('karaoke', 'halo', 1, 3, 0.3, 1, { duet: ['Rani', 'Budi'], penyanyiAktif: 1 }).includes('Budi');
+    });
+    await tes('Video lirik: render MP4 nyata (minimalis + foto latar + durasi)', async () => {
+        const sharp = require('sharp');
+        const foto = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 40, g: 90, b: 160 } } }).png().toBuffer();
+        const buf = await videoLirik.buatVideo(['halo dunia'], 'minimalis');
+        const bufFoto = await videoLirik.buatVideo(['halo dunia'], 'karaoke', { fotoBuffer: foto, durasiBaris: 2, duet: ['Rani', 'Budi'] });
+        return buf.length > 20000 && buf.subarray(4, 8).toString() === 'ftyp'
+            && bufFoto.length > 20000 && bufFoto.subarray(4, 8).toString() === 'ftyp';
     });
     console.log(hasil.join('\n'));
 })();
