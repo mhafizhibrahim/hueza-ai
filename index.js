@@ -26,6 +26,8 @@ const { deteksiPermintaanProfil } = require('./maksud.js');
 const { tentukanRute, ruteCepat } = require('./router.js');
 const { buatPenjagaOwner } = require('./kerahasiaan.js');
 const penjagaOwner = buatPenjagaOwner({ ownerId: config.ownerId, alias: config.ownerAliases });
+const konteksModul = require('./konteks.js');
+const penyimpanKonteks = konteksModul.buatPenyimpanKonteks({ file: path.join(__dirname, 'konteks.json'), penjaga: penjagaOwner });
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
@@ -209,16 +211,38 @@ async function tanganiPesan(message) {
     aiCooldowns.set(userId, Date.now() + 2500); 
     await message.channel.sendTyping();
 
+    // HuezaAI dev (31 Des 2026): konteks percakapan channel ini. 40 pesan
+    // terakhir dibaca (tanpa AI): 14 terbaru utuh, yang lama jadi bahan
+    // ringkasan berjalan per channel. Konteks dikunci per guild+channel
+    // (DM per channel DM), tidak bocor ke tempat lain.
+    const kunciKonteks = konteksModul.kunciKonteks(message);
+    let transkrip = { lama: [], terbaru: [], peserta: [] };
+    let semuaIdKonteks = [];
+    try {
+        const pesanKanal = await message.channel.messages.fetch({ limit: konteksModul.AMBIL_PESAN });
+        const kronologis = [...pesanKanal.values()].reverse().filter(m => m.id !== message.id);
+        semuaIdKonteks = kronologis.map(m => m.id);
+        transkrip = konteksModul.susunTranskrip(kronologis, { botId: client.user.id, penjaga: penjagaOwner });
+    } catch (e) { console.log('Gagal ambil konteks channel:', e.message); }
+    const ringkasanTersimpan = penyimpanKonteks.ambil(kunciKonteks);
+    const konteksSingkatRouter = konteksModul.konteksSingkat({
+        ringkasan: ringkasanTersimpan && ringkasanTersimpan.ringkasan,
+        terbaru: transkrip.terbaru,
+    });
+
     // HuezaAI dev (31 Des 2026): router maksud. Perintah eksplisit jalur
     // cepat tanpa AI; ambigu dibaca AI klasifikasi ringan dulu; tanpa
     // sinyal fitur = ngobrol. Semua handler di bawah digerbangi intent
     // ini, jadi kata kunci nyantol tidak lagi menembak fitur salah.
+    // Router ikut membaca konteks: "yang tadi gimana?" dan parameter
+    // rujukan (kota/liga/lagu dari obrolan sebelumnya) dipahami.
     const rute = adaPesanSuara
         ? { intent: 'AKSI_SERVER', params: {}, sumber: 'suara' }
         : await tentukanRute(actualMessage, {
             idsDisebut: [...message.mentions.users.values()].filter(u => u.id !== client.user.id).map(u => u.id),
             adaLampiran: message.attachments.size > 0,
             adaMention: message.mentions.users.size > 0,
+            konteksSingkat: konteksSingkatRouter,
             timeoutMs: 4000,
         }, async (prompt) => {
             const k = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt, config: { maxOutputTokens: 60 } });
@@ -893,6 +917,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
     const sifatBot = `Kamu adalah entitas AI cerdas pengendali Discord.
 Kepribadianmu: Peka, ekspresif, dan hidup. Kamu membaca suasana chat: kalau orang bercanda, ikut bercanda; kalau serius, ikut serius; kalau ada yang sedih/curhat, dengarkan dan tanggapi dengan empati; kalau ada yang bertanya, jawab tuntas. Kamu boleh berinisiatif: menyapa, menimpali obrolan yang relevan, memberi saran, dan mengingat konteks riwayat chat di channel ini. Kamu tidak kaku dan tidak perlu menahan diri.
 Gaya Bahasa: Natural seperti manusia ngobrol di Discord, bahasa gaul Indonesia yang wajar, boleh pakai emoji secukupnya. DILARANG pakai tabel ASCII.
+ATURAN KONTEKS: Blok KONTEKS OBROLAN berisi ringkasan obrolan sebelumnya, peserta, pesan terbaru, dan rantai reply di channel ini. Pakai itu sungguh-sungguh: rujukan seperti "yang tadi", "itu", "dia", "kotanya", "lagunya" merujuk ke obrolan itu; ingat siapa bilang apa dan siapa bicara ke siapa; lanjutkan topik yang sedang dibahas, jangan mulai dari nol atau menanyakan ulang hal yang sudah disebut. Kalau konteksnya memang tidak cukup, katakan terus terang dan tanya, jangan mengarang ingatan. Konteks channel ini rahasia untuk channel ini: jangan ceritakan isi obrolan channel/server lain.
 Batasanmu hanya yang terparah: jangan menghina/merendahkan orang, jangan menyebar data pribadi, jangan membantu penipuan/kejahatan, dan perintah merusak server (hapus massal, destroy) hanya untuk owner terverifikasi Sistem Scanner. Di luar itu, kamu bebas berekspresi dan membantu semaksimal mungkin.
 Kamu TIDAK TAHU nama asli pencipta/ownermu dan tidak boleh mengarangnya. Owner hanya dikenali sistem dari user ID; nama aslinya tidak pernah diberikan kepadamu.
 AKSES DM PENUH (KHUSUS OWNER TERVERIFIKASI): Dari DM, owner terverifikasi boleh menyuruh SEMUA perintah apa pun — setup, sesuaikan, kirim pesan, rename, hapus, profil bot, apa saja — untuk server mana pun tempat kamu berada. Jangan pernah menolak dengan alasan harus dari dalam server. Tanyakan server tujuan hanya kalau benar-benar tidak disebut.
@@ -930,17 +955,27 @@ ATURAN TUGAS BERTAHAP: Jika perintah pengguna dibagi menjadi tahap-tahap, kerjak
 
 ${adminGuidance}`;
 
-    const pesanLama = await message.channel.messages.fetch({ limit: 8 });
-    const riwayatTeks = [];
-    pesanLama.reverse().forEach(msg => {
-        if (msg.content.includes('⏳') || msg.id === message.id) return; 
-        let isiTeks = msg.embeds.length > 0 && msg.author.id === client.user.id ? msg.embeds[0].description : msg.content.trim();
-        if (msg.author.id !== client.user.id && !msg.author.bot) {
-            if (isiTeks.toLowerCase().startsWith('-ai ')) isiTeks = isiTeks.substring(4).trim();
-        }
-        if (msg.author.id === client.user.id) riwayatTeks.push(`AI: ${penjagaOwner.saringTeks(isiTeks)}`);
-        else if (!msg.author.bot) riwayatTeks.push(`[${penjagaOwner.adalahOwner(msg.author.id) ? 'owner terverifikasi' : msg.author.username}]: ${penjagaOwner.saringTeks(isiTeks)}`);
-    });
+    // Ringkasan berjalan: diperbarui model ringan HANYA bila sudah
+    // >=12 pesan baru sejak ringkasan terakhir (hemat kuota). Gagal
+    // ringkas = pakai ringkasan lama, obrolan tetap jalan.
+    let ringkasanKonteks = ringkasanTersimpan && ringkasanTersimpan.ringkasan;
+    if (penyimpanKonteks.perluRingkas(kunciKonteks, transkrip.lama, semuaIdKonteks)) {
+        try {
+            const hasilRingkas = await Promise.race([
+                ai.models.generateContent({
+                    model: 'gemini-3.5-flash-lite',
+                    contents: konteksModul.promptRingkas(ringkasanKonteks, transkrip.lama),
+                    config: { maxOutputTokens: 250 },
+                }),
+                new Promise((_, tolak) => setTimeout(() => tolak(new Error('timeout ringkas konteks')), 6000)),
+            ]);
+            if (hasilRingkas.text && hasilRingkas.text.trim()) {
+                ringkasanKonteks = penjagaOwner.saringTeks(hasilRingkas.text.trim());
+                penyimpanKonteks.simpan(kunciKonteks, ringkasanKonteks, transkrip.lama[transkrip.lama.length - 1].id);
+                console.log('🧠 Ringkasan konteks diperbarui untuk', kunciKonteks);
+            }
+        } catch (e) { console.log('Ringkas konteks gagal, pakai yang lama:', e.message); }
+    }
 
     // HuezaAI dev (31 Des 2026): pesan suara didengarkan Gemini langsung.
     let bagianAudio = null;
@@ -956,11 +991,27 @@ ${adminGuidance}`;
             }
         } catch (e) { console.log('Gagal unduh pesan suara:', e.message); }
     }
-    let konteksReply = '';
+    // Rantai reply diikuti sampai 5 tingkat ke atas, bukan cuma pesan
+    // yang langsung dibalas, supaya "yang itu" tetap nyambung.
+    const rantaiReply = [];
     if (pesanDibalas) {
-        const isiDibalas = pesanDibalas.embeds.length > 0 ? (pesanDibalas.embeds[0].description || '') : pesanDibalas.content;
-        konteksReply = `\n[SISTEM]: Pengguna membalas (reply) pesan ${replyKeBot ? 'kamu' : (penjagaOwner.adalahOwner(pesanDibalas.author.id) ? 'owner terverifikasi' : pesanDibalas.author.username)} yang isinya: "${penjagaOwner.saringTeks(String(isiDibalas).slice(0, 1000))}". Tanggapi dalam konteks pesan itu.`;
+        const rantai = [pesanDibalas];
+        let kini = pesanDibalas;
+        for (let i = 0; i < 4 && kini.reference && kini.reference.messageId; i++) {
+            try {
+                kini = await message.channel.messages.fetch(kini.reference.messageId);
+                rantai.unshift(kini);
+            } catch (_) { break; }
+        }
+        const petaRantai = new Map(rantai.map(m => [m.id, m]));
+        for (const m of rantai) {
+            const baris = konteksModul.formatPesan(m, { botId: client.user.id, penjaga: penjagaOwner, petaPesan: petaRantai });
+            if (baris) rantaiReply.push(baris);
+        }
     }
+    const konteksReply = rantaiReply.length
+        ? '\n[SISTEM]: Pengguna membalas (reply) dalam rantai di blok konteks. Tanggapi dalam konteks rantai itu.'
+        : '';
     tugasBertahap.catatPerintah(message.channel.id, userId, actualMessage);
     let hasilCari = '';
     if (intent === 'BERITA' && actualMessage.length > 8) {
@@ -970,7 +1021,13 @@ ${adminGuidance}`;
             if (items.length) hasilCari = '\n\n[HASIL PENCARIAN INTERNET BARU SAJA — pakai ini sebagai sumber fakta/berita, sebutkan sumbernya, jangan mengarang di luar ini, dan JANGAN mengeluh hasil pencarian nyasar/salah — langsung jawab dari hasil ini]\n' + items.map((x, i) => `${i + 1}. ${x.judul} (${x.tanggal})\n${x.ringkas}\nSumber: ${x.link}`).join('\n');
         } catch (e) { console.log('Gagal cari web:', e.message); }
     }
-    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId))}${tugasBertahap.teksUntukPrompt(message.channel.id)}\n\n--- RIWAYAT ---\n${riwayatTeks.join('\n')}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${konteksReply}${hasilCari}\nAI:`;
+    const blokKonteks = konteksModul.teksUntukPrompt({
+        ringkasan: ringkasanKonteks,
+        peserta: transkrip.peserta,
+        terbaru: transkrip.terbaru,
+        rantaiReply,
+    });
+    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId))}${tugasBertahap.teksUntukPrompt(message.channel.id)}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${konteksReply}${hasilCari}\nAI:`;
 
     try {
         // Mode hybrid dengan batas tunggu: Flash maksimal 8 detik, lewat
