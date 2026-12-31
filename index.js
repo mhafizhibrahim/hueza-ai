@@ -286,11 +286,12 @@ async function tanganiPesan(message) {
     if (intent === 'COUNTDOWN') {
         const pilihan = countdown.parseCountdown(actualMessage);
         if (!pilihan.valid) return message.reply(pilihan.pesan);
-        // Realtime: sesudah terkirim, pesan diedit berkala dengan angka
-        // terbaru sampai target tercapai (GIF hanya visual pembuka).
+        // GIF berdetak tiap detik menemani embed statis; lampiran GIF
+        // diganti tiap ~60 detik, embed tidak diedit per detik
+        // (edit berkala merusak gambar di klien Discord).
         const live = countdown.bisaLive();
         const sisaAwal = pilihan.target - Date.now();
-        const opsiEmbed = { live, intervalDetik: sisaAwal <= 15 * 60000 ? 1 : 60, tanpaDetik: sisaAwal > 15 * 60000 };
+        const opsiEmbed = { live };
         try {
             if (live) {
                 // GIF per-detik: render untuk batas detik WIB beberapa

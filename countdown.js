@@ -1,4 +1,4 @@
-// HuezaAI: countdown fleksibel dengan GIF animasi lokal
+// HuezaAI dev (31 Des 2026): countdown fleksibel dengan GIF animasi lokal
 // (SVG -> sharp -> encoder GIF sendiri), tanpa API eksternal.
 // Target bisa durasi ("10 menit"), tahun baru ("2028"), atau tanggal/jam
 // tertentu ("besok jam 7", "17 Agustus 2027"). Tanpa argumen: tahun baru
@@ -12,7 +12,7 @@ const OFFSET_WIB_MS = 7 * 3600000;
 const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const PETA_BULAN = Object.fromEntries(NAMA_BULAN.map((n, i) => [n.toLowerCase(), i]));
 Object.assign(PETA_BULAN, { jan: 0, feb: 1, mar: 2, apr: 3, jun: 5, jul: 6, agu: 7, ags: 7, sep: 8, okt: 9, nov: 10, des: 11 });
-const PESAN_BANTUAN = 'Format countdown belum kebaca. Contoh: `-ai countdown 10 menit`, `-ai countdown 1 jam`, `-ai countdown 2028`, `-ai countdown besok jam 7`, atau `-ai countdown 17 Agustus 2027 jam 19.00`, `-ai countdown puasa`. Tanpa argumen = tahun baru berikutnya.';
+const PESAN_BANTUAN = 'Format countdown belum kebaca. Contoh: `-ai countdown 10 menit`, `-ai countdown 1 jam`, `-ai countdown 2028`, `-ai countdown besok jam 7`, atau `-ai countdown 17 Agustus 2027 jam 19.00`, `-ai countdown puasa`. Tanpa argumen = tahun baru berikutnya. Tambahkan `tanpa batas` untuk mencabut batas live sejam.';
 
 // Target 1 Januari tahun tujuan pukul 00.00 WIB.
 function targetTahun(tahun) {
@@ -197,8 +197,19 @@ function parseTanggal(teks, sekarang) {
 }
 
 // Parser utama perintah countdown.
+// Frasa eksplisit pencabut batas live sejam (aturan Hapis 1 Jan 2027):
+// default batas tetap sejam, kecuali user minta untuk countdown ini.
+const POLA_TANPA_BATAS = /\b(tanpa batas( waktu| live)?|jalan terus|terus jalan|nonstop|jangan berhenti)\b/g;
 function parseCountdown(teks = '', sekarang = Date.now()) {
     let t = String(teks).toLowerCase().trim();
+    const tanpaBatas = POLA_TANPA_BATAS.test(t);
+    POLA_TANPA_BATAS.lastIndex = 0;
+    if (tanpaBatas) t = t.replace(POLA_TANPA_BATAS, ' ').replace(/\s+/g, ' ').trim();
+    const hasil = parseCountdownInti(t, sekarang);
+    if (hasil.valid && tanpaBatas) hasil.tanpaBatas = true;
+    return hasil;
+}
+function parseCountdownInti(t, sekarang) {
     // Ambil bagian sesudah kata pemicu bila ada.
     const pemicu = t.match(/(?:countdown|hitung mundur)\b\s*(.*)$/);
     if (pemicu) t = pemicu[1].trim();
@@ -329,12 +340,15 @@ function bungkusSubBlok(data) {
     bagian.push(Buffer.from([0]));
     return Buffer.concat(bagian);
 }
-function encodeGif(frames, lebar, tinggi, tundaCs, palet) {
+function encodeGif(frames, lebar, tinggi, tundaCs, palet, opsi = {}) {
     const kepala = Buffer.alloc(13);
     kepala.write('GIF89a', 0, 'ascii');
     kepala.writeUInt16LE(lebar, 6); kepala.writeUInt16LE(tinggi, 8);
     kepala[10] = 0xf7; kepala[11] = 0; kepala[12] = 0;
-    const loop = Buffer.concat([
+    // GIF LIVE tidak di-loop: sesudah frame terakhir ia membeku di
+    // angka terakhir (00:00 untuk segmen final), bukan melompat balik
+    // ke angka awal yang sudah salah.
+    const loop = opsi.loop === false ? Buffer.alloc(0) : Buffer.concat([
         Buffer.from([0x21, 0xff, 11]), Buffer.from('NETSCAPE2.0', 'ascii'),
         Buffer.from([3, 1, 0, 0, 0]),
     ]);
@@ -436,7 +450,7 @@ async function buatGifCountdown(sekarang = Date.now(), pilihan, opsi = {}) {
     });
     // Tanpa frame-differencing/transparansi: frame penuh semua.
     // Desain kotak angka datar membuat LZW tetap kecil.
-    return encodeGif(frames, lebar, tinggi, tundaCs, palet);
+    return encodeGif(frames, lebar, tinggi, tundaCs, palet, { loop: opsi.loop });
 }
 
 // GIF LIVE per-detik: frame pertama tampil pada `mulaiPada` (batas detik
@@ -447,8 +461,10 @@ const FRAME_LIVE = 65; // cukup untuk diganti tiap 60 detik tanpa celah
 async function buatGifLive(mulaiPada, pilihan) {
     const info = normalisasiPilihan(pilihan, mulaiPada);
     const sisaMs = info.target - mulaiPada;
-    const frame = Math.max(2, Math.min(FRAME_LIVE, Math.ceil(sisaMs / 1000) + 2));
-    const gif = await buatGifCountdown(mulaiPada, info, { frame, tundaCs: 100, langkahMs: 1000, lebar: 512 });
+    // Frame terakhir menampilkan 00:00 (sisa <= 0) lalu membeku di
+    // sana karena GIF LIVE tidak di-loop.
+    const frame = Math.max(2, Math.min(FRAME_LIVE, Math.ceil(sisaMs / 1000) + 1));
+    const gif = await buatGifCountdown(mulaiPada, info, { frame, tundaCs: 100, langkahMs: 1000, lebar: 512, loop: false });
     return { gif, mulaiPada, berakhirPada: mulaiPada + frame * 1000, frame };
 }
 // Batas detik berikutnya (WIB = UTC+7, batas detik sama di semua zona).
@@ -456,146 +472,100 @@ function batasDetikBerikut(ms = Date.now()) {
     return Math.floor(ms / 1000) * 1000 + 1000;
 }
 
-// opsi: { live, intervalDetik, berhenti, urlGambar }
-// - live: embed sedang diedit berkala oleh bot (angka selalu segar).
-// - berhenti: update realtime mencapai batasnya; timestamp relatif
+// opsi: { live, berhenti, urlGambar }
+// - live: GIF berdetak menemani embed statis ini.
+// - berhenti: pembaruan GIF mencapai batasnya; timestamp relatif
 //   Discord (<t:R>) tetap berdetak sendiri di aplikasi pembaca.
-// - urlGambar: URL CDN lampiran GIF yang sudah terkirim, dipakai saat
-//   edit supaya gambar tidak hilang (attachment:// hanya valid di
-//   pesan awal yang membawa file-nya). null = tanpa gambar.
 function embedCountdown(EmbedBuilder, sekarang = Date.now(), pilihan, opsi = {}) {
     const info = normalisasiPilihan(pilihan, sekarang);
     const s = sisaWaktu(sekarang, info.target);
     const unix = Math.floor(info.target / 1000);
-    const fields = [];
-    if (s.hari > 0) fields.push({ name: '📅 Hari', value: `**${s.hari}**`, inline: true });
-    if (s.hari > 0 || s.jam > 0) fields.push({ name: '🕐 Jam', value: `**${s.jam}**`, inline: true });
-    if (s.hari > 0 || s.jam > 0 || s.menit > 0) fields.push({ name: '⏱️ Menit', value: `**${s.menit}**`, inline: true });
-    // tanpaDetik: target jauh, embed diperbarui per menit sedangkan GIF
-    // berdetak per detik — field detik disembunyikan agar tidak selisih.
-    if (!opsi.tanpaDetik) fields.push({ name: '⏳ Detik', value: `**${s.detik}**`, inline: true });
+    // Embed STATIS (keputusan 1 Jan 2027): tidak ada field angka dan
+    // tidak diedit per detik — edit berkala berulang kali merusak
+    // gambar di klien Discord ("image failed to load", screenshot
+    // Hapis). Yang berdetak adalah GIF-nya (1 frame = 1 detik) dan
+    // timestamp relatif Discord <t:R> di deskripsi ini.
     let deskripsi;
     if (s.totalMs <= 0) {
         deskripsi = info.jenis === 'tahun-baru'
             ? `🎆 **Selamat Tahun Baru ${info.tahun}!** 🎉`
             : `🎉 **Waktunya tiba: ${info.labelTarget}!**`;
     } else if (opsi.live) {
-        deskripsi = `Target tiba <t:${unix}:R> — tepatnya <t:${unix}:F> (WIB).\n🔴 **LIVE** — angka di bawah diperbarui otomatis tiap ${opsi.intervalDetik || Math.round(intervalEditMs(s.totalMs) / 1000)} detik.${info.catatan ? `\n⚠️ ${info.catatan}` : ''}`;
+        deskripsi = `Target tiba <t:${unix}:R> — tepatnya <t:${unix}:F> (WIB).\n🔴 GIF-nya berdetak tiap detik sampai waktunya tiba${info.tanpaBatas ? ' (tanpa batas live, atas permintaanmu)' : ''}.${info.catatan ? `\n⚠️ ${info.catatan}` : ''}`;
     } else if (opsi.berhenti) {
-        deskripsi = `Target tiba <t:${unix}:R> — tepatnya <t:${unix}:F> (WIB).\n⏸️ Update realtime berhenti di sini biar tidak membebani; waktu relatif di atas tetap jalan sendiri. Panggil lagi \`${info.perintahUlang}\` buat lanjut live.${info.catatan ? `\n⚠️ ${info.catatan}` : ''}`;
+        deskripsi = `Target tiba <t:${unix}:R> — tepatnya <t:${unix}:F> (WIB).\n⏸️ GIF berhenti diperbarui di sini biar tidak membebani; waktu relatif di atas tetap jalan sendiri. Panggil lagi \`${info.perintahUlang}\` buat lanjut.${info.catatan ? `\n⚠️ ${info.catatan}` : ''}`;
     } else {
-        deskripsi = `Target tiba <t:${unix}:R> — tepatnya <t:${unix}:F> (WIB).\nWaktu relatif di atas berdetak sendiri; panggil lagi \`${info.perintahUlang}\` buat angka terbaru.${info.catatan ? `\n⚠️ ${info.catatan}` : ''}`;
+        deskripsi = `Target tiba <t:${unix}:R> — tepatnya <t:${unix}:F> (WIB).\nWaktu relatif di atas berdetak sendiri; panggil lagi \`${info.perintahUlang}\` buat GIF terbaru.${info.catatan ? `\n⚠️ ${info.catatan}` : ''}`;
     }
     const embed = new EmbedBuilder()
         .setTitle(s.totalMs <= 0 ? `🎉 ${info.labelTarget}` : info.judulEmbed)
         .setDescription(deskripsi)
-        .addFields(...fields)
         .setColor(s.totalMs <= 0 ? 0x57f287 : 0xffd166)
         .setFooter({ text: `HuezaAI • ${formatTargetWib(info.target)}` })
         .setTimestamp();
-    // GIF dikirim sebagai lampiran terpisah di pesan yang sama, BUKAN
-    // gambar embed: edit embed per detik membuat klien Discord
-    // me-remount gambar embed dan berhenti di placeholder gradien
-    // (screenshot Hapis 1 Jan 2027 00.14). Lampiran terpisah tidak
-    // disentuh edit embed, jadi GIF termuat sekali dan terus berdetak.
+    // GIF adalah lampiran terpisah di pesan yang sama, BUKAN gambar
+    // embed, dan embed ini tidak pernah diedit selama countdown
+    // berjalan (kecuali sekali saat berhenti di batas).
     if (opsi.urlGambar) embed.setImage(opsi.urlGambar);
     return embed;
 }
 
-// --- Countdown LIVE: pesan diedit berkala sampai target tercapai -------
-// GIF hanya visual pembuka (angkanya membeku saat dibuat); yang membuat
-// countdown terasa realtime adalah edit embed ini + timestamp relatif
-// Discord. Interval adaptif menghormati rate limit edit Discord:
-// makin dekat target makin sering, target jauh jarang-jarang saja.
-function intervalEditMs(sisaMs) {
-    if (sisaMs <= 2 * 60000) return 2000;        // 2 menit terakhir: tiap 2 detik
-    if (sisaMs <= 15 * 60000) return 5000;       // <= 15 menit: tiap 5 detik
-    if (sisaMs <= 3600000) return 10000;         // <= 1 jam: tiap 10 detik
-    if (sisaMs <= 24 * 3600000) return 60000;    // <= 1 hari: tiap 1 menit
-    return 300000;                               // lebih jauh: tiap 5 menit
-}
-// Batas akhir edit live (epoch ms): maks 1 jam sejak pesan dibuat,
-// kecuali target tinggal <= 90 menit lagi — kalau begitu edit terus
-// sampai target tercapai dan perayaan terkirim (kasus malam tahun baru).
+// --- Countdown LIVE: GIF berdetak, embed statis -----------------------
+// Keputusan 1 Jan 2027 (Hapis berkali-kali kena "image failed to
+// load"): TIDAK ada edit embed per detik. GIF-nya sendiri berframe
+// 1 detik/frame dan tidak di-loop; lampirannya diganti tiap ~60
+// detik dengan edit yang HANYA menyentuh file (embed tidak disebut),
+// dan sesudah target tercapai pesan countdown tidak diedit sama
+// sekali — perayaan dikirim sebagai pesan terpisah, lampiran final
+// (membeku di 00:00) tetap hidup apa adanya.
+// Batas akhir penggantian GIF (epoch ms): maks 1 jam sejak pesan
+// dibuat, kecuali target tinggal <= 90 menit lagi — kalau begitu
+// GIF diganti terus sampai target tercapai (kasus malam tahun baru).
 const BATAS_LIVE_MS = 3600000;
 const TARGET_DEKAT_MS = 90 * 60000;
-function batasLiveMs(mulai, target) {
+function batasLiveMs(mulai, target, tanpaBatas = false) {
+    // Tanpa batas atas permintaan eksplisit user: GIF diganti terus
+    // sampai target tercapai, berapa pun jauhnya. Maks live bersamaan
+    // (MAKS_LIVE) tetap berlaku.
+    if (tanpaBatas) return target;
     return target - mulai <= TARGET_DEKAT_MS ? target : mulai + BATAS_LIVE_MS;
 }
 // Maks countdown live bersamaan, biar spam perintah tidak membanjiri
-// rate limit edit. Selebihnya embed statis (timestamp relatif tetap jalan).
+// unggahan GIF. Selebihnya GIF statis sekali kirim (timestamp relatif
+// di embed tetap jalan sendiri).
 const MAKS_LIVE = 5;
 const liveAktif = new Set();
 function bisaLive() { return liveAktif.size < MAKS_LIVE; }
 function jumlahLive() { return liveAktif.size; }
 
-function ambilLampiran(pesan) {
-    try {
-        const lampiran = pesan.attachments;
-        if (lampiran) {
-            const pertama = typeof lampiran.first === 'function'
-                ? lampiran.first()
-                : [...lampiran.values()][0];
-            if (pertama && pertama.id) return pertama;
-        }
-        // Discord "memakan" lampiran yang ditunjuk attachment:// ke dalam
-        // embed: daftar attachments pesan jadi KOSONG dan ID lampiran
-        // hanya tersisa di URL gambar embed. Tanpa ID ini edit berikutnya
-        // tidak bisa mempertahankan gambar ("image failed to load",
-        // laporan Hapis 1 Jan 2027; terbukti lewat eksperimen REST).
-        const embed = pesan.embeds && pesan.embeds[0];
-        const url = embed && ((embed.image && embed.image.url) || (embed.data && embed.data.image && embed.data.image.url));
-        const cocok = url && String(url).match(/\/attachments\/\d+\/(\d+)\/([^?]+)/);
-        if (cocok) return { id: cocok[1], name: decodeURIComponent(cocok[2]), url: String(url) };
-        return null;
-    } catch (_) { return null; }
-}
-
-// Mulai mengedit `pesan` (pesan bot yang baru terkirim) berkala.
-// Mengembalikan entri { berhenti() } atau null bila tidak bisa live.
+// Mulai countdown live pada `pesan` yang baru terkirim (embed statis
+// + lampiran GIF segmen pertama). Mengembalikan entri { berhenti() }
+// atau null bila kuota live penuh.
 //
-// Realtime per detik (perintah Hapis): sisa <= 15 menit, embed diedit
-// tiap batas detik WIB dan GIF-nya sendiri berframe 1 detik/frame,
-// diganti lampirannya tiap ~60 detik dengan render latar yang dimulai
-// 20 detik sebelumnya — angka GIF dan embed selaras tiap detik.
-// Target lebih jauh: GIF tetap berdetak per detik dan diganti tiap
-// 60 detik, embed diperbarui per menit tanpa field detik (menghormati
-// rate limit edit Discord; edit 1 detik/detik hanya di 15 menit akhir).
-// opsi: { AttachmentBuilder, gifMulaiPada, gifBerakhirPada,
-//         intervalMs(sisaMs), batasMs, maksLive, buatLampiran, renderGif }
-const MODE_DETIK_MS = 15 * 60000;
+// Jadwal: ganti lampiran GIF tiap segmenMs (bawaan 60 detik; GIF
+// punya 65 frame jadi ada buffer 5 detik), berhenti mengganti saat
+// segmen berjalan sudah menutup target, kirim perayaan terpisah saat
+// target tercapai tanpa mengedit pesan ini, dan satu edit embed
+// "berhenti" bila batas live tercapai sebelum target.
+// opsi: { AttachmentBuilder, gifMulaiPada, gifBerakhirPada, batasMs,
+//         maksLive, buatLampiran, renderGif, segmenMs }
+const SEGMEN_GIF_MS = 60000;
 function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
     if (!pesan || typeof pesan.edit !== 'function') return null;
     if (liveAktif.size >= (opsi.maksLive ?? MAKS_LIVE)) return null;
     const info = normalisasiPilihan(pilihan, Date.now());
     const mulai = Date.now();
-    const batas = opsi.batasMs ?? batasLiveMs(mulai, info.target);
-    let lampiranAsli = ambilLampiran(pesan);
-    if (!lampiranAsli && typeof pesan.fetch === 'function') {
-        pesan.fetch().then(m => { lampiranAsli = ambilLampiran(m) || lampiranAsli; }).catch(() => {});
-    }
+    const batas = opsi.batasMs ?? batasLiveMs(mulai, info.target, info.tanpaBatas);
+    const segmenMs = opsi.segmenMs || SEGMEN_GIF_MS;
     const buatLampiran = opsi.buatLampiran
         || (opsi.AttachmentBuilder ? (buf, nama) => new opsi.AttachmentBuilder(buf, { name: nama }) : null);
     const renderGif = opsi.renderGif || buatGifLive;
+    let gifMulaiPada = opsi.gifMulaiPada || null;
     let gifBerakhirPada = opsi.gifBerakhirPada || null;
-    let renderBerikut = null; // Promise<{gif,mulaiPada,berakhirPada}> | null
-    let renderUntuk = null;
-    const bisaGantiGif = () => Boolean(buatLampiran && gifBerakhirPada);
-    const payloadEdit = (embed, lampiranBaru) => {
-        if (lampiranBaru) return { embeds: [embed], files: [lampiranBaru], attachments: [] };
-        // Edit HANYA embed, JANGAN menyebut attachments sama sekali.
-        // Terbukti eksperimen REST 1 Jan 2027: PATCH tanpa kunci
-        // attachments mempertahankan lampiran lama. Menyebut
-        // attachments:[{id,filename}] tiap detik membuat klien
-        // Discord me-reload gambar tiap edit dan berhenti di
-        // placeholder gradien kosong (screenshot Hapis 00.23),
-        // padahal GIF dari proxy Discord utuh berisi angka.
-        return { embeds: [embed] };
-    };
-    const urlGambarKini = () => null;
+    let renderBerikut = null;
+    let gantiPada = null;
     let dimatikan = false;
     let timer = null;
-    let editTerakhirPada = 0;
     const entri = {
         berhenti() {
             dimatikan = true;
@@ -604,50 +574,44 @@ function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
         },
     };
     liveAktif.add(entri);
-    console.log(`⏳ Countdown LIVE mulai: ${info.labelTarget}, edit tiap detik di 15 menit akhir, batas ${new Date(batas).toISOString()}`);
+    console.log(`⏳ Countdown LIVE mulai: ${info.labelTarget}, GIF berdetak + embed statis${info.tanpaBatas ? ', TANPA BATAS atas permintaan user' : ''}, batas ${new Date(batas).toISOString()}`);
 
-    function siapkanRenderBerikut(kini) {
-        if (!bisaGantiGif() || renderBerikut) return;
-        if (info.target <= gifBerakhirPada) return; // GIF terakhir sudah menutup target
-        if (kini < gifBerakhirPada - 20000) return;
-        renderUntuk = gifBerakhirPada;
+    // Waktu ganti lampiran berikutnya, atau null bila segmen GIF
+    // berjalan sudah menutup target/batas (tidak perlu diganti lagi).
+    function hitungGantiPada() {
+        if (!buatLampiran || !gifMulaiPada) return null;
+        const r = gifMulaiPada + segmenMs;
+        if (info.target <= r || batas <= r) return null;
+        return r;
+    }
+    function siapkanRender() {
+        gantiPada = hitungGantiPada();
+        if (!gantiPada || renderBerikut) return;
+        // Render segmen berikutnya jauh sebelum waktunya (render
+        // ~beberapa detik, segmen 60 detik) supaya penggantian
+        // tinggal unggah, tanpa celah GIF membeku.
+        const untuk = gantiPada;
         renderBerikut = Promise.resolve()
-            .then(() => renderGif(renderUntuk, info))
+            .then(() => renderGif(untuk, info))
             .catch(e => { console.log('Render GIF countdown berikutnya gagal:', e.message); return null; });
     }
-    async function ambilGifBaru(kini) {
-        if (!bisaGantiGif() || kini < gifBerakhirPada) return null;
-        siapkanRenderBerikut(kini);
-        if (!renderBerikut) return null;
-        const hasil = await renderBerikut;
-        renderBerikut = null;
-        if (!hasil || !hasil.gif) { gifBerakhirPada = kini + 60000; return null; }
-        gifBerakhirPada = hasil.berakhirPada;
-        return buatLampiran(hasil.gif, info.namaFile);
-    }
-    const modeDetik = (sisa) => sisa <= MODE_DETIK_MS;
-    function jedaBerikut() {
-        const kini = Date.now();
-        const sisa = info.target - kini;
-        if (opsi.intervalMs) return Math.max(50, Math.min(opsi.intervalMs(sisa), Math.max(50, sisa), Math.max(50, batas - kini)));
-        // Bangun tiap batas detik untuk cek ganti GIF; edit embed hanya
-        // saat jatuh tempo (tiap detik di mode detik, per menit di luar).
-        return Math.max(30, batasDetikBerikut(kini) - kini + 30);
-    }
-    const jadwalkan = () => {
+    function jadwalkan() {
         if (dimatikan) return;
-        timer = setTimeout(langkah, jedaBerikut());
+        siapkanRender();
+        const kandidat = [info.target, batas];
+        if (gantiPada) kandidat.push(gantiPada);
+        const berikut = Math.min(...kandidat);
+        timer = setTimeout(langkah, Math.max(30, berikut - Date.now() + 30));
         if (timer.unref) timer.unref();
-    };
+    }
     async function langkah() {
         if (dimatikan) return;
         const kini = Date.now();
-        const sisa = info.target - kini;
         try {
-            siapkanRenderBerikut(kini);
-            if (sisa <= 0) {
-                const lampiranBaru = await ambilGifBaru(kini).catch(() => null);
-                await pesan.edit(payloadEdit(embedCountdown(EmbedBuilder, kini, info, { urlGambar: urlGambarKini(lampiranBaru) }), lampiranBaru));
+            if (kini >= info.target) {
+                // Selesai: JANGAN edit pesan countdown. Lampiran GIF
+                // final membeku di 00:00 dan tetap hidup; perayaan
+                // pesan terpisah.
                 const perayaan = info.jenis === 'tahun-baru'
                     ? `🎆 **Selamat Tahun Baru ${info.tahun}!** 🎉`
                     : `🎉 **Waktunya tiba: ${info.labelTarget}!**`;
@@ -658,36 +622,31 @@ function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
                 entri.berhenti();
                 return;
             }
+            if (gantiPada && kini >= gantiPada && kini < batas) {
+                const hasil = renderBerikut ? await renderBerikut : null;
+                renderBerikut = null;
+                if (hasil && hasil.gif) {
+                    // Edit HANYA file: embed tidak disebut sama sekali,
+                    // jadi embed statis dan tampilan gambar di klien
+                    // tidak diutak-atik selain lampiran baru ini.
+                    await pesan.edit({ files: [buatLampiran(hasil.gif, info.namaFile)], attachments: [] });
+                    gifMulaiPada = hasil.mulaiPada;
+                    gifBerakhirPada = hasil.berakhirPada;
+                } else {
+                    // Render gagal: GIF lama membeku di frame terakhir
+                    // (tidak loop ke angka salah); coba lagi segmen
+                    // berikutnya.
+                    gifMulaiPada = kini;
+                }
+                gantiPada = null;
+                jadwalkan();
+                return;
+            }
             if (kini >= batas) {
-                await pesan.edit(payloadEdit(embedCountdown(EmbedBuilder, kini, info, { berhenti: true, urlGambar: urlGambarKini() })));
+                await pesan.edit({ embeds: [embedCountdown(EmbedBuilder, kini, info, { berhenti: true })] });
                 console.log(`⏸️ Countdown LIVE berhenti di batas: ${info.labelTarget}`);
                 entri.berhenti();
                 return;
-            }
-            const gantiGif = bisaGantiGif() && kini >= gifBerakhirPada;
-            const jatuhTempo = opsi.intervalMs
-                ? true
-                : modeDetik(sisa) || gantiGif || kini - editTerakhirPada >= 60000;
-            if (jatuhTempo) {
-                const lampiranBaru = gantiGif ? await ambilGifBaru(kini) : null;
-                const saatEdit = Date.now();
-                const hasil = await pesan.edit(payloadEdit(embedCountdown(EmbedBuilder, saatEdit, info, {
-                    live: true,
-                    intervalDetik: modeDetik(sisa) ? 1 : 60,
-                    tanpaDetik: !modeDetik(sisa),
-                    urlGambar: urlGambarKini(lampiranBaru),
-                }), lampiranBaru));
-                editTerakhirPada = saatEdit;
-                if (lampiranBaru) {
-                    // Edit berikutnya harus menyebut ID lampiran BARU ini
-                    // (dari URL gambar embed hasil edit); ID lama sudah mati.
-                    let baru = ambilLampiran(hasil);
-                    if ((!baru || (lampiranAsli && baru.id === lampiranAsli.id)) && typeof pesan.fetch === 'function') {
-                        baru = ambilLampiran(await pesan.fetch().catch(() => null)) || baru;
-                    }
-                    if (baru && baru.url) lampiranAsli = baru;
-                    else if (baru) lampiranAsli = baru;
-                }
             }
         } catch (e) {
             console.log('Countdown LIVE berhenti (edit gagal):', e.message);
@@ -701,4 +660,4 @@ function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
     return entri;
 }
 
-module.exports = { TARGET_2027, TAHUN_MIN, TAHUN_MAX, targetTahun, targetWib, formatTargetWib, tahunBerikutnya, parseCountdown, parseTahunCountdown, ramadanBerikutnya, sisaWaktu, buatGifCountdown, buatGifLive, batasDetikBerikut, embedCountdown, intervalEditMs, batasLiveMs, bisaLive, jumlahLive, mulaiCountdownLive, MAKS_LIVE, FRAME_LIVE };
+module.exports = { TARGET_2027, TAHUN_MIN, TAHUN_MAX, targetTahun, targetWib, formatTargetWib, tahunBerikutnya, parseCountdown, parseTahunCountdown, ramadanBerikutnya, sisaWaktu, buatGifCountdown, buatGifLive, batasDetikBerikut, embedCountdown, batasLiveMs, bisaLive, jumlahLive, mulaiCountdownLive, MAKS_LIVE, FRAME_LIVE };
