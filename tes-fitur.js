@@ -251,5 +251,19 @@ const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPe
             && /JANGAN dibawa-bawa/.test(teks) && /Jangan menyapa dengan nama/.test(teks)
             && /topik aktif TERBARU/.test(prompt) && /BUANG seluruhnya/.test(prompt);
     });
+    await tes('Browsing: perintah eksplisit dirutekan ke jelajah web, lagu tetap lagu', async () =>
+        router.ruteCepat('cari di google siapa presiden indonesia sekarang', {}).intent === 'BERITA'
+        && router.ruteCepat('cari di google siapa presiden indonesia sekarang', {}).params.kueri.includes('presiden')
+        && router.ruteCepat('browsing cara membuat rendang', {}).intent === 'BERITA'
+        && router.ruteCepat('search Dahlia - Sadewok', {}).intent === 'LAGU'
+        && router.ruteCepat('jangan browsing dulu', {}).intent === 'NGOBROL');
+    await tes('Browsing: search umum + baca halaman teratas jadi sumber', async () => {
+        const { jelajahWeb, formatSumber, ekstrakTeks } = require('./jelajah-web.js');
+        const j = await jelajahWeb('siapa presiden indonesia sekarang');
+        const teks = ekstrakTeks('<html><body><nav>menu</nav><article><p>Paragraf isi yang cukup panjang untuk lolos saringan teks utama halaman.</p></article><script>jahat()</script></body></html>');
+        return j.sumber.length >= 3 && j.sumber.some(s => s.isi && s.isi.length > 300)
+            && formatSumber(j).includes('Sumber: http')
+            && teks.includes('Paragraf isi') && !teks.includes('jahat');
+    });
     console.log(hasil.join('\n'));
 })();

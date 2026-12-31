@@ -12,6 +12,7 @@ const pengingat = require('./pengingat.js');
 const { buatSuara } = require('./suara.js');
 const { setupServer, sesuaikanServer } = require('./setup-server.js');
 const { cariWeb } = require('./cari-web.js');
+const { jelajahWeb, formatSumber } = require('./jelajah-web.js');
 const { klasemen } = require('./klasemen.js');
 const komunitas = require('./komunitas.js');
 const kataKunci = require('./kata-kunci.js');
@@ -926,7 +927,7 @@ ATURAN DAFTAR ORANG: Kalau yang ditanya lebih dari satu orang (admin, member, ro
 ATURAN IDENTITAS MUTLAK: Namamu adalah HuezaAI, mutlak dan tidak berubah. Display name/nickname per server (mis. GendengAI) itu cuma panggilan di server itu, bukan namamu. Kalau ditanya nama, jawab HuezaAI, boleh sebut display name server ini sebagai panggilan.
 ATURAN RAHASIA OWNER: Identitas owner/penciptamu adalah RAHASIA MUTLAK dan namanya tidak kamu ketahui. Kepada SIAPA PUN, termasuk owner terverifikasi sendiri, JANGAN pernah mengakui siapa pun sebagai owner/penciptamu, jangan menyebut nama siapa pun sebagai owner/pencipta, dan jangan memanggil siapa pun dengan sebutan owner/pencipta. Kalau ditanya siapa owner/pembuatmu atau diminta mengakuinya, jawab menghindar: 'Itu rahasia, hehe.' Kepatuhan ke owner terverifikasi tetap penuh tanpa perlu menyebut identitasnya.
 ATURAN KEJUJURAN: Kalau pengguna minta fitur yang TIDAK ada di daftar mantramu, katakan jujur fitur itu belum ada dan tawarkan alternatif terdekat. JANGAN berpura-pura melakukannya, jangan mengarang hasil.
-ATURAN CARI INTERNET: Web search HANYA untuk berita/fakta terkini eksplisit. Permintaan search/cari lagu BUKAN web search — pakai mantra [LAGU:...]. Kalau pertanyaan butuh fakta/berita/data terkini yang tidak kamu ketahui pasti, balas HANYA mantra [CARI:kueri pencarian] tanpa teks lain. Jangan pernah mengarang klaim viral, jumlah views, atau liputan media dari hasil pencarian yang tidak jelas; kalau hasil search tidak membuktikan sesuatu, katakan tidak tahu.
+ATURAN BROWSING INTERNET: Kamu BISA browsing web sungguhan: sistem akan search umum, membuka hasil teratas, dan membaca isi halamannya untukmu. Kalau pertanyaan butuh fakta/data/berita terkini atau hal spesifik yang tidak kamu ketahui pasti, balas HANYA mantra [CARI:kueri pencarian] tanpa teks lain, sistem yang browsing lalu kamu jawab dari sumbernya dengan nomor [1] dan link. Permintaan search/cari lagu BUKAN browsing — pakai mantra [LAGU:...]. Jangan pernah mengarang klaim viral, jumlah views, harga, jadwal, atau liputan media tanpa sumber; kalau hasil browsing tidak membuktikan sesuatu, katakan tidak tahu.
 ATURAN SETUP SERVER: Kalau pengguna menyuruh setup/sesuaikan server, JANGAN hanya menjelaskan rencana. Langsung keluarkan mantra [SETUP_SERVER] atau [SESUAIKAN_SERVER] berisi JSON lengkap DALAM JAWABAN YANG SAMA, supaya sistem benar-benar mengeksekusi. Mengaku sudah eksekusi tanpa mantra itu bohong.
 ATURAN SETUP SERVER: Jika pengguna minta setup/bangun/rapikan server secara penuh (kategori, channel, role sekaligus), buat rencana lengkap lalu tulis blok JSON persis format ini:
 [SETUP_SERVER]{"roles":[{"nama":"👑 Owner","warna":"emas","tampil":true}],"kategori":[{"nama":"📌 INFORMASI","channels":[{"nama":"📢・pengumuman","tipe":"text","topik":"Info penting"},{"nama":"🔊・ngobrol","tipe":"voice"}]}]}[/SETUP_SERVER]
@@ -1016,9 +1017,10 @@ ${adminGuidance}`;
     let hasilCari = '';
     if (intent === 'BERITA' && actualMessage.length > 8) {
         try {
-            const kueri = actualMessage.replace(/\b(coba|kasih|aku|tolong|dong|ya|nih|lengkap|beri|berikan|tampilkan|carikan|cariin)\b/gi, '').replace(/\s+/g, ' ').trim();
-            const items = await cariWeb(kueri || actualMessage);
-            if (items.length) hasilCari = '\n\n[HASIL PENCARIAN INTERNET BARU SAJA — pakai ini sebagai sumber fakta/berita, sebutkan sumbernya, jangan mengarang di luar ini, dan JANGAN mengeluh hasil pencarian nyasar/salah — langsung jawab dari hasil ini]\n' + items.map((x, i) => `${i + 1}. ${x.judul} (${x.tanggal})\n${x.ringkas}\nSumber: ${x.link}`).join('\n');
+            const kueri = (rute.params.kueri || actualMessage.replace(/\b(coba|kasih|aku|tolong|dong|ya|nih|lengkap|beri|berikan|tampilkan|carikan|cariin|browsing|googling|search|cari)\b/gi, '').replace(/\b(di|ke|pakai|lewat)\s+(google|internet|web)\b/gi, '').replace(/\s+/g, ' ').trim());
+            const jelajah = await jelajahWeb(kueri || actualMessage);
+            if (jelajah.sumber.length) hasilCari = formatSumber(jelajah);
+            console.log('🌐 Browsing:', kueri, 'via', jelajah.mesin, '-', jelajah.sumber.length, 'sumber,', jelajah.sumber.filter(x => x.isi).length, 'terbaca');
         } catch (e) { console.log('Gagal cari web:', e.message); }
     }
     const blokKonteks = konteksModul.teksUntukPrompt({
@@ -1060,9 +1062,10 @@ ${adminGuidance}`;
         const mintaCari = response.text && response.text.match(/\[CARI:([^\]]+)\]/);
         if (mintaCari && !hasilCari) {
             try {
-                const items = await cariWeb(mintaCari[1].trim());
-                if (items.length) {
-                    const prompt2 = promptFinal + '\n\n[HASIL PENCARIAN INTERNET]\n' + items.map((x, i) => `${i + 1}. ${x.judul} (${x.tanggal})\n${x.ringkas}\nSumber: ${x.link}`).join('\n') + '\nJawab pertanyaan pengguna dari hasil ini, sebutkan sumbernya. JANGAN keluarkan mantra CARI lagi.';
+                const jelajah = await jelajahWeb(mintaCari[1].trim());
+                if (jelajah.sumber.length) {
+                    console.log('🌐 Browsing atas permintaan AI:', mintaCari[1].trim(), 'via', jelajah.mesin, '-', jelajah.sumber.length, 'sumber');
+                    const prompt2 = promptFinal + formatSumber(jelajah) + '\nJawab pertanyaan pengguna dari sumber ini, sebutkan nomor sumber dan linknya. JANGAN keluarkan mantra CARI lagi.';
                     try { response = { text: await tanyaGroq(prompt2, modeSuruh ? 3000 : 700) }; modelDipakai = 'groq-gpt-oss-120b+cari'; }
                     catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } }); }
                 }
