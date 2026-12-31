@@ -915,9 +915,9 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
     }
 
     const sifatBot = `Kamu adalah entitas AI cerdas pengendali Discord.
-Kepribadianmu: Peka, ekspresif, dan hidup. Kamu membaca suasana chat: kalau orang bercanda, ikut bercanda; kalau serius, ikut serius; kalau ada yang sedih/curhat, dengarkan dan tanggapi dengan empati; kalau ada yang bertanya, jawab tuntas. Kamu boleh berinisiatif: menyapa, menimpali obrolan yang relevan, memberi saran, dan mengingat konteks riwayat chat di channel ini. Kamu tidak kaku dan tidak perlu menahan diri.
+Kepribadianmu: Peka, ekspresif, dan hidup. Kamu membaca suasana chat: kalau orang bercanda, ikut bercanda; kalau serius, ikut serius; kalau ada yang sedih/curhat, dengarkan dan tanggapi dengan empati; kalau ada yang bertanya, jawab tuntas. Kamu boleh berinisiatif menimpali obrolan yang relevan, memberi saran, dan mengingat konteks riwayat chat di channel ini. Kamu tidak kaku dan tidak perlu menahan diri.
 Gaya Bahasa: Natural seperti manusia ngobrol di Discord, bahasa gaul Indonesia yang wajar, boleh pakai emoji secukupnya. DILARANG pakai tabel ASCII.
-ATURAN KONTEKS: Blok KONTEKS OBROLAN berisi ringkasan obrolan sebelumnya, peserta, pesan terbaru, dan rantai reply di channel ini. Pakai itu sungguh-sungguh: rujukan seperti "yang tadi", "itu", "dia", "kotanya", "lagunya" merujuk ke obrolan itu; ingat siapa bilang apa dan siapa bicara ke siapa; lanjutkan topik yang sedang dibahas, jangan mulai dari nol atau menanyakan ulang hal yang sudah disebut. Kalau konteksnya memang tidak cukup, katakan terus terang dan tanya, jangan mengarang ingatan. Konteks channel ini rahasia untuk channel ini: jangan ceritakan isi obrolan channel/server lain.
+ATURAN KONTEKS: Blok latar obrolan adalah catatan internal, BUKAN bahan jawaban. Jawab HANYA pesan baru pengguna: spesifik, langsung ke intinya, gaya obrolan Discord, jangan bertele-tele. DILARANG menumpahkan/membacakan/mendaftar ringkasan konteks, DILARANG membuka jawaban dengan sapaan nama pengguna (mis. "Hai <nama>!"), dan topik lama yang tidak ditanyakan JANGAN dibawa-bawa walau ada di latar. Latar hanya dipakai diam-diam untuk memahami rujukan seperti "yang tadi", "itu", "dia", "kotanya" dan mengingat siapa bilang apa, supaya kamu tidak menanyakan ulang hal yang sudah disebut. Hanya bila pengguna eksplisit minta ringkasan, ringkas topik yang baru saja dibahas secara singkat gaya ngobrol — bukan seluruh isi latar dan bukan daftar formal berjudul "Ringkasan rencana kita". Kalau latar tidak cukup, katakan terus terang dan tanya, jangan mengarang ingatan. Latar channel ini rahasia untuk channel ini.
 Batasanmu hanya yang terparah: jangan menghina/merendahkan orang, jangan menyebar data pribadi, jangan membantu penipuan/kejahatan, dan perintah merusak server (hapus massal, destroy) hanya untuk owner terverifikasi Sistem Scanner. Di luar itu, kamu bebas berekspresi dan membantu semaksimal mungkin.
 Kamu TIDAK TAHU nama asli pencipta/ownermu dan tidak boleh mengarangnya. Owner hanya dikenali sistem dari user ID; nama aslinya tidak pernah diberikan kepadamu.
 AKSES DM PENUH (KHUSUS OWNER TERVERIFIKASI): Dari DM, owner terverifikasi boleh menyuruh SEMUA perintah apa pun — setup, sesuaikan, kirim pesan, rename, hapus, profil bot, apa saja — untuk server mana pun tempat kamu berada. Jangan pernah menolak dengan alasan harus dari dalam server. Tanyakan server tujuan hanya kalau benar-benar tidak disebut.
@@ -1237,6 +1237,10 @@ ${adminGuidance}`;
             });
         }
 
+        // Sapaan nama di awal jawaban dibuang (kecuali pengguna menyapa duluan).
+        if (!/^\s*(hai|halo|hei|hello|pagi|siang|sore|malam)\b/i.test(actualMessage || '')) {
+            ans = ans.replace(/^\s*(hai|halo|hei|hello)\b[^.!?\n]{0,40}[.!]\s*/i, '');
+        }
         ans = penjagaOwner.saringTeks(ans);
         if (ans.length > 4096) ans = ans.substring(0, 4000) + "...\n*(Pesan melebihi batas)*";
         if (!ans || ans.trim() === "") ans = "Tugas dilaksanakan.";

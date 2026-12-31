@@ -99,7 +99,7 @@ Topik: <topik yang sedang dibahas>
 Peserta: <siapa saja dan sikap/keinginan mereka>
 Fakta/keputusan: <hal penting yang sudah disepakati/disebut>
 Belum selesai: <pertanyaan/rencana yang masih terbuka, atau '-'>
-Jangan mengarang. Jangan menyebut siapa pun sebagai owner/pencipta bot.${ringkasanLama ? '\n\nRINGKASAN SEBELUMNYA (gabungkan, buang yang sudah tidak relevan):\n' + ringkasanLama : ''}
+Jangan mengarang. Jangan menyebut siapa pun sebagai owner/pencipta bot. HANYA topik aktif TERBARU yang dicatat: topik lama yang sudah selesai, berganti, atau tidak berhubungan dengan obrolan terakhir WAJIB dibuang, jangan digabungkan jadi daftar rencana.${ringkasanLama ? '\n\nRINGKASAN SEBELUMNYA (hanya pertahankan bila masih topik yang sama dengan obrolan terakhir; kalau topik sudah berganti, BUANG seluruhnya):\n' + ringkasanLama : ''}
 
 OBROLAN:
 ${barisLama.map(b => b.teks).join('\n')}`;
@@ -149,14 +149,15 @@ function buatPenyimpanKonteks({ file, penjaga } = {}) {
 
 // Blok konteks untuk prompt AI utama.
 function teksUntukPrompt({ ringkasan, peserta, terbaru, rantaiReply } = {}) {
-    let teks = '\n\n--- KONTEKS OBROLAN CHANNEL INI (hanya channel ini, jangan bocorkan ke tempat lain) ---';
+    let teks = '\n\n--- LATAR INTERNAL OBROLAN CHANNEL INI (BUKAN bahan jawaban) ---'
+        + '\nBlok ini hanya latar supaya kamu paham rujukan. DILARANG menumpahkan, membacakan, atau mendaftar isinya ke jawaban. Jawab HANYA pesan baru pengguna, spesifik dan singkat gaya obrolan. Topik lama di latar yang tidak ditanyakan JANGAN dibawa-bawa. Jangan menyapa dengan nama pengguna/owner. Hanya bila pengguna EKSPLISIT minta ringkasan, ringkas topik yang BARU saja dibahas (pesan-pesan terbaru), bukan seluruh latar, dengan gaya ngobrol bukan daftar formal.';
     if (peserta && peserta.length) teks += '\nPeserta aktif: ' + peserta.join(', ');
     if (ringkasan) teks += '\nRingkasan obrolan sebelumnya:\n' + ringkasan;
     if (terbaru && terbaru.length) teks += '\nPesan-pesan terbaru (kronologis):\n' + terbaru.map(b => b.teks).join('\n');
     if (rantaiReply && rantaiReply.length) {
         teks += '\nRantai reply yang sedang ditanggapi (dari paling awal):\n' + rantaiReply.join('\n');
     }
-    teks += '\n--- AKHIR KONTEKS ---';
+    teks += '\n--- AKHIR LATAR INTERNAL (ingat: jangan ditumpahkan, jawab pesan baru saja) ---';
     return teks;
 }
 

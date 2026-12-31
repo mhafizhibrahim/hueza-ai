@@ -244,5 +244,12 @@ const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPe
             && d.intent === 'CUACA' && e.intent === 'CUACA' && panggilan === 2
             && konteks.deteksiLanjutan('kelanjutannya gimana') && !konteks.deteksiLanjutan('cuaca di ponorogo');
     });
+    await tes('Konteks: latar internal tidak ditumpahkan, topik basi dibuang', async () => {
+        const teks = konteks.teksUntukPrompt({ ringkasan: 'Topik: lama', peserta: ['sari'], terbaru: [{ teks: '[sari]: besok bakar-bakar' }], rantaiReply: [] });
+        const prompt = konteks.promptRingkas('Topik: setup server lama', [{ teks: '[sari]: besok bakar-bakar' }]);
+        return /LATAR INTERNAL/.test(teks) && /DILARANG menumpahkan/.test(teks)
+            && /JANGAN dibawa-bawa/.test(teks) && /Jangan menyapa dengan nama/.test(teks)
+            && /topik aktif TERBARU/.test(prompt) && /BUANG seluruhnya/.test(prompt);
+    });
     console.log(hasil.join('\n'));
 })();
