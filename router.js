@@ -13,13 +13,14 @@ const { deteksiPermintaanLagu } = require('./spotify.js');
 const { deteksiPermintaanProfil } = require('./maksud.js');
 const { deteksiPermintaanGempa, deteksiPermintaanCuaca, deteksiPeringatanDini } = require('./bmkg.js');
 const { deteksiLanjutan } = require('./konteks.js');
+const { deteksiCariGambar } = require('./cari-gambar.js');
 
 const INTENT = [
     'LAGU', 'CUACA', 'GEMPA', 'PERINGATAN', 'COUNTDOWN', 'PROFIL',
     'INFO_SERVER', 'LEVEL', 'LEADERBOARD', 'KUIS', 'KLASEMEN_BOLA',
     'KLASEMEN_F1', 'KURS', 'JADWAL_BOLA', 'DAFTAR_ADMIN', 'DAFTAR_MEMBER',
     'OWNER_SERVER', 'NAMA_BOT', 'DAFTAR_SERVER', 'PERCANTIK', 'PURGE',
-    'ANTI_SPAM', 'STIKER', 'SETUP', 'AKSI_SERVER', 'GAMBAR', 'BERITA',
+    'ANTI_SPAM', 'STIKER', 'SETUP', 'AKSI_SERVER', 'CARI_GAMBAR', 'GAMBAR', 'BERITA',
     'NGOBROL',
 ];
 
@@ -50,6 +51,7 @@ function sinyalFitur(t) {
     cek('SETUP', /\b(setup|bangun|sesuaikan|rapikan|restyle)\b.*\bserver\b|\bserver\b.*\b(setup|sesuaikan)(nya)?\b/i);
     cek('AKSI_SERVER', /\b(channel|kategori|role|kick|ban|timeout|mute|nickname|emoji|voice|vc|purge|slowmode|kunci|umumkan|pengumuman|broadcast)(nya)?\b/i);
     cek('GAMBAR', /\b(gambar|lukis|foto|logo|video|background)(nya)?\b/i);
+    cek('CARI_GAMBAR', /\b(cari|carikan|search|tampilkan|lihat)\b.*\b(gambar|foto)\b|\b(gambar|foto)\b.*\b(cari|search)\b/i);
     cek('BERITA', /\b(berita|terbaru|terkini|viral|fakta terbaru|cari tahu|cari tau|harga emas|harga bitcoin|browsing|googling|cari di (google|internet|web)|search di (google|internet|web))(nya)?\b/i);
     cek('ADMIN_MEMBER', /\b(admin|member|anggota|owner|pemilik)(nya)?\b/i);
     return s;
@@ -84,6 +86,12 @@ function ruteCepat(teks, konteks = {}) {
     let m;
     if (/^(countdown|hitung mundur)\b/i.test(t) || /^tahun baru\b/i.test(t) || /\bcountdown(nya)?\b/i.test(t) && t.length < 60)
         return { intent: 'COUNTDOWN', params: {}, sumber: 'cepat' };
+
+    // Cari gambar eksplisit ("cari gambar kucing", "gambar pemandangan")
+    // adalah pencarian gambar, BUKAN buat gambar AI dan bukan browsing
+    // teks. Cek sebelum browsing/lagu/gambar-AI.
+    const kueriGambar = deteksiCariGambar(t);
+    if (kueriGambar) return { intent: 'CARI_GAMBAR', params: { kueri: kueriGambar }, sumber: 'cepat' };
 
     // Browsing eksplisit ("cari di google X", "browsing X") adalah
     // perintah jelajah web walau X menyebut lagu; cek sebelum lagu.
@@ -171,8 +179,8 @@ function ruteCepat(teks, konteks = {}) {
 // Prompt klasifikasi ringkas. Output JSON satu baris.
 function promptKlasifikasi(teks, konteks = {}) {
     return `Klasifikasikan maksud pesan Discord ke HuezaAI. Balas HANYA JSON satu baris: {"intent":"...","kueri":"","kota":"","liga":"","yakin":0.0}
-Intent: LAGU (minta dicarikan/ditampilkan lagu), CUACA (tanya cuaca/prakiraan kota), GEMPA (tanya info gempa), PERINGATAN (peringatan dini cuaca), COUNTDOWN (hitung mundur ke waktu/tanggal/tahun baru/puasa), PROFIL (minta kartu profil orang/pengirim), INFO_SERVER, LEVEL (tanya level/XP), LEADERBOARD, KUIS, KLASEMEN_BOLA, KLASEMEN_F1, KURS, JADWAL_BOLA, DAFTAR_ADMIN, DAFTAR_MEMBER, OWNER_SERVER (HANYA tanya eksplisit siapa owner server/guild ini; pertanyaan owner/pencipta BOT seperti 'gua owner lu kan' BUKAN ini, itu NGOBROL), NAMA_BOT, DAFTAR_SERVER, PERCANTIK (rename channel jadi gaya modern), PURGE (hapus N pesan), ANTI_SPAM, STIKER, SETUP (setup/sesuaikan struktur server), AKSI_SERVER (perintah manajemen server lain: buat/hapus/rename channel/role, kick/ban/timeout, kirim pesan, emoji, voice, profil bot, pengingat, file, video, suara, pantau web, screenshot), GAMBAR (minta dibuatkan gambar/logo), BERITA (minta browsing/search internet, tanya berita/fakta/data terkini atau spesifik yang butuh sumber web; isi kueri dengan kata kunci pencariannya), NGOBROL (obrolan biasa, curhat, bercanda, pertanyaan umum, omongan lewat yang menyebut kata fitur tapi bukan perintah, negasi/batal).
-Aturan: menyebut kata fitur saja BUKAN perintah ("lagu ini enak", "cuaca kemarin jelek", "dollar naik terus" = NGOBROL). "jangan/batal ..." = NGOBROL kecuali jelas perintah lain. Isi kueri untuk LAGU (judul+artis) dan BERITA (kata kunci browsing), kota untuk CUACA/GEMPA, liga untuk KLASEMEN_BOLA (inggris/spanyol/italia/jerman/prancis/indonesia).${konteks.adaLampiran ? ' Pesan ini ada lampiran gambar/file.' : ''}${konteks.adaMention ? ' Pesan ini me-mention orang.' : ''}${konteks.konteksSingkat ? `
+Intent: LAGU (minta dicarikan/ditampilkan lagu), CUACA (tanya cuaca/prakiraan kota), GEMPA (tanya info gempa), PERINGATAN (peringatan dini cuaca), COUNTDOWN (hitung mundur ke waktu/tanggal/tahun baru/puasa), PROFIL (minta kartu profil orang/pengirim), INFO_SERVER, LEVEL (tanya level/XP), LEADERBOARD, KUIS, KLASEMEN_BOLA, KLASEMEN_F1, KURS, JADWAL_BOLA, DAFTAR_ADMIN, DAFTAR_MEMBER, OWNER_SERVER (HANYA tanya eksplisit siapa owner server/guild ini; pertanyaan owner/pencipta BOT seperti 'gua owner lu kan' BUKAN ini, itu NGOBROL), NAMA_BOT, DAFTAR_SERVER, PERCANTIK (rename channel jadi gaya modern), PURGE (hapus N pesan), ANTI_SPAM, STIKER, SETUP (setup/sesuaikan struktur server), AKSI_SERVER (perintah manajemen server lain: buat/hapus/rename channel/role, kick/ban/timeout, kirim pesan, emoji, voice, profil bot, pengingat, file, video, suara, pantau web, screenshot), CARI_GAMBAR (minta dicarikan/ditampilkan gambar/foto yang sudah ada di internet, mis. "cari gambar kucing"; isi kueri dengan kata kunci gambarnya), GAMBAR (minta dibuatkan/digambarkan gambar/logo baru oleh AI), BERITA (minta browsing/search internet, tanya berita/fakta/data terkini atau spesifik yang butuh sumber web; isi kueri dengan kata kunci pencariannya), NGOBROL (obrolan biasa, curhat, bercanda, pertanyaan umum, omongan lewat yang menyebut kata fitur tapi bukan perintah, negasi/batal).
+Aturan: menyebut kata fitur saja BUKAN perintah ("lagu ini enak", "cuaca kemarin jelek", "dollar naik terus" = NGOBROL). "jangan/batal ..." = NGOBROL kecuali jelas perintah lain. Isi kueri untuk LAGU (judul+artis), CARI_GAMBAR (kata kunci gambar), dan BERITA (kata kunci browsing), kota untuk CUACA/GEMPA, liga untuk KLASEMEN_BOLA (inggris/spanyol/italia/jerman/prancis/indonesia).${konteks.adaLampiran ? ' Pesan ini ada lampiran gambar/file.' : ''}${konteks.adaMention ? ' Pesan ini me-mention orang.' : ''}${konteks.konteksSingkat ? `
 KONTEKS OBROLAN SEBELUMNYA di channel ini (pakai untuk merujuk "yang tadi/itu/dia/-nya" dan mengisi parameter kota/liga/lagu yang disebut sebelumnya; pesan lanjutan yang cuma menanggapi obrolan = NGOBROL):
 ${konteks.konteksSingkat}` : ''}
 Pesan: "${String(teks || '').replace(/"/g, "'").slice(0, 300)}"`;
@@ -225,7 +233,7 @@ async function tentukanRute(teks, konteks, tanyaAI) {
         if (rute) {
             // Yakin rendah untuk fitur ber-efek: turunkan ke ngobrol,
             // kecuali intent informasional yang aman.
-            const aman = ['CUACA', 'GEMPA', 'PERINGATAN', 'LAGU', 'COUNTDOWN', 'BERITA', 'NGOBROL', 'NAMA_BOT'];
+            const aman = ['CUACA', 'GEMPA', 'PERINGATAN', 'LAGU', 'COUNTDOWN', 'CARI_GAMBAR', 'BERITA', 'NGOBROL', 'NAMA_BOT'];
             if (rute.yakin < 0.45 && !aman.includes(rute.intent)) rute.intent = 'NGOBROL';
             if (cache.size >= CACHE_MAKS) cache.delete(cache.keys().next().value);
             cache.set(kunci, { rute, waktu: Date.now() });

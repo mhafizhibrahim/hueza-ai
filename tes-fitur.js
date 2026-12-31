@@ -10,6 +10,7 @@ const { buatPenjagaOwner } = require('./kerahasiaan.js');
 const konteks = require('./konteks.js');
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 const nvidia = require('./nvidia.js');
+const { cariGambar, deteksiCariGambar, kueriDewasa, saringHasil, buatEmbedGaleri } = require('./cari-gambar.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -289,6 +290,32 @@ const nvidia = require('./nvidia.js');
         return panggilan.length === 2 && panggilan.every(p => p.url === nvidia.ENDPOINT && p.auth)
             && panggilan[1].model === nvidia.MODEL_CADANGAN
             && r.text === 'Halo juga!' && /403/.test(ditolak) && !/contohkey/.test(ditolak);
+    });
+    await tes('Cari gambar: deteksi beda dari buat gambar AI', async () =>
+        deteksiCariGambar('cari gambar kucing') === 'kucing'
+        && deteksiCariGambar('gambar pemandangan gunung') === 'pemandangan gunung'
+        && deteksiCariGambar('cari di google gambar kucing') === 'kucing'
+        && deteksiCariGambar('buatkan gambar kucing') === null
+        && deteksiCariGambar('gambar ini bagus ya') === null
+        && router.ruteCepat('cari gambar kucing', {}).intent === 'CARI_GAMBAR'
+        && router.ruteCepat('buatkan gambar kucing', {}).intent === 'GAMBAR'
+        && router.ruteCepat('jangan cari gambar kucing', {}).intent === 'NGOBROL'
+        && router.ruteCepat('cari di google siapa presiden indonesia sekarang', {}).intent === 'BERITA');
+    await tes('Cari gambar: safe search saring dewasa + galeri embed', async () => {
+        const { EmbedBuilder } = require('discord.js');
+        const saring = saringHasil([
+            { judul: 'Kucing', gambar: 'https://a.com/k.jpg', sumber: 'https://a.com/', lebar: 800 },
+            { judul: 'xxx nude', gambar: 'https://b.com/x.jpg', sumber: 'https://b.com/', lebar: 800 },
+            { judul: 'Kecil', gambar: 'https://c.com/k.jpg', lebar: 100 },
+        ]);
+        const data = await cariGambar('kucing lucu');
+        const embeds = buatEmbedGaleri(EmbedBuilder, data).map(e => e.toJSON());
+        return kueriDewasa('gambar bokep') && !kueriDewasa('kucing lucu')
+            && saring.length === 1 && data.hasil.length >= 1
+            && data.hasil.every(x => /^https:\/\//.test(x.gambar))
+            && embeds.length === data.hasil.length
+            && new Set(embeds.map(e => e.url)).size === 1
+            && embeds.every(e => e.image && e.image.url);
     });
     console.log(hasil.join('\n'));
 })();

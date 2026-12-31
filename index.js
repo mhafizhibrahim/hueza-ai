@@ -13,6 +13,7 @@ const { buatSuara } = require('./suara.js');
 const { setupServer, sesuaikanServer } = require('./setup-server.js');
 const { cariWeb } = require('./cari-web.js');
 const { jelajahWeb, formatSumber } = require('./jelajah-web.js');
+const { cariGambar, buatEmbedGaleri, deteksiCariGambar, kueriDewasa } = require('./cari-gambar.js');
 const { klasemen } = require('./klasemen.js');
 const komunitas = require('./komunitas.js');
 const kataKunci = require('./kata-kunci.js');
@@ -312,6 +313,26 @@ async function tanganiPesan(message) {
         } catch (e) {
             console.log('Gagal cari lagu langsung:', e.message);
             return message.reply(`🎵 Lagu "${kueriLagu}" tidak ketemu di Spotify. Coba tulis judul dan artisnya lebih lengkap, mis. \`-ai cari lagu Dahlia Sadewok\`.`);
+        }
+    }
+
+    // HuezaAI dev (31 Des 2026): cari gambar sungguhan dari internet
+    // (DuckDuckGo Images, safe search strict; cadangan Wikimedia
+    // Commons), dibalas galeri embed. Beda dari [GAMBAR:] buatan AI.
+    if (intent === 'CARI_GAMBAR') {
+        const kueriGambar = (rute.params.kueri || deteksiCariGambar(actualMessage) || '').trim();
+        if (!kueriGambar) return message.reply('🖼️ Mau cari gambar apa? Contoh: `-ai cari gambar kucing lucu`');
+        if (kueriDewasa(kueriGambar)) return message.reply('🖼️ Maaf, aku cuma bisa cari gambar yang aman. Coba kata kunci lain ya.');
+        try {
+            await message.channel.sendTyping().catch(() => {});
+            const dataGambar = await cariGambar(kueriGambar);
+            if (!dataGambar.hasil.length)
+                return message.reply(`🖼️ Gambar "${kueriGambar}" tidak ketemu. Coba kata kunci lain, mis. \`-ai cari gambar pemandangan gunung\`.`);
+            console.log('🖼️ Cari gambar:', kueriGambar, 'via', dataGambar.mesin, '-', dataGambar.hasil.length, 'gambar');
+            return message.reply({ embeds: buatEmbedGaleri(EmbedBuilder, dataGambar) });
+        } catch (e) {
+            console.log('Gagal cari gambar:', e.message);
+            return message.reply('🖼️ Pencarian gambar lagi tidak terjangkau. Coba lagi sebentar ya.');
         }
     }
 
