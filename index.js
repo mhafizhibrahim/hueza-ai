@@ -205,15 +205,19 @@ async function tanganiPesan(message) {
     aiCooldowns.set(userId, Date.now() + 2500); 
     await message.channel.sendTyping();
 
-    // Countdown Tahun Baru 2027, GIF animasi lokal.
-    if (/^(countdown|hitung mundur|tahun baru|menuju 2027)\b/i.test(actualMessage) || /countdown/i.test(actualMessage)) {
+    // Countdown fleksibel, GIF animasi lokal. Target menyesuaikan
+    // permintaan: durasi ("10 menit"), tahun baru ("2028"), atau
+    // tanggal/jam ("besok jam 7"). Tanpa argumen = tahun baru berikutnya.
+    if (/^(countdown|hitung mundur|tahun baru|menuju \d{4})\b/i.test(actualMessage) || /countdown/i.test(actualMessage)) {
+        const pilihan = countdown.parseCountdown(actualMessage);
+        if (!pilihan.valid) return message.reply(pilihan.pesan);
         try {
-            const gif = await countdown.buatGifCountdown();
-            const lampiran = new AttachmentBuilder(gif, { name: 'countdown-2027.gif' });
-            return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder)], files: [lampiran] });
+            const gif = await countdown.buatGifCountdown(Date.now(), pilihan);
+            const lampiran = new AttachmentBuilder(gif, { name: pilihan.namaFile });
+            return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan)], files: [lampiran] });
         } catch (e) {
             console.log('Gagal countdown:', e.message);
-            return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder).setImage(null)] });
+            return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan).setImage(null)] });
         }
     }
 
