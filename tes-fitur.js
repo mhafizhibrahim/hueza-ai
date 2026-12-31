@@ -5,7 +5,7 @@ const countdown = require('./countdown.js');
 const { namaModernChannel } = require('./percantik.js');
 const { deteksiPermintaanLagu } = require('./spotify.js');
 const { deteksiPermintaanProfil } = require('./maksud.js');
-const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, deteksiPeringatanDini, ambilPeringatanDini } = require('./bmkg.js');
+const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -81,5 +81,25 @@ const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPe
     await tes('Jarak gempa ke Ponorogo masuk akal', async () =>
         jarakKeKota({ Coordinates: '-9.69,111.77' }, 'ponorogo') > 150
         && jarakKeKota({ Coordinates: '-9.69,111.77' }, 'ponorogo') < 260);
+    await tes('Embed cuaca BMKG cantik: suhu besar, field detail + per slot', async () => {
+        const c = await ambilCuacaBmkg('ponorogo');
+        const e = buatEmbedCuaca(c).toJSON();
+        return /^# \d+°C/.test(e.description)
+            && e.fields.some(f => f.name.includes('Kelembapan'))
+            && e.fields.some(f => f.name.includes('Angin'))
+            && e.fields.filter(f => /°C/.test(f.value)).length >= 3
+            && e.footer.text.includes('BMKG')
+            && emojiCuaca('Hujan Ringan', 14) === '🌦️'
+            && emojiCuaca('Cerah', 20) === '🌙';
+    });
+    await tes('Embed gempa + peringatan dini ber-field rapi', async () => {
+        const g = buatEmbedGempa([{ Magnitude: '6.8', Tanggal: '31 Des 2026', Jam: '09:16:57 WIB', Wilayah: '178 km Tenggara TRENGGALEK-JATIM', Kedalaman: '10 km', Potensi: 'Tidak berpotensi tsunami', Dirasakan: 'IV Blitar', Coordinates: '-9.69,111.77', Shakemap: '20261231091657.mmi.jpg' }], 'ponorogo', false).toJSON();
+        const p = buatEmbedPeringatan([{ judul: 'Hujan Lebat disertai Petir di Jakarta', deskripsi: 'Hujan lebat akan terjadi.', link: 'https://www.bmkg.go.id/alerts/nowcast/id/x.xml' }], '').toJSON();
+        return g.fields.length === 1 && g.fields[0].name.includes('🔴 M 6,8')
+            && g.fields[0].value.includes('km dari Ponorogo')
+            && g.image.url.endsWith('20261231091657.mmi.jpg')
+            && g.description.includes('Tidak ada catatan')
+            && p.fields.length === 1 && p.fields[0].value.includes('Detail di BMKG');
+    });
     console.log(hasil.join('\n'));
 })();

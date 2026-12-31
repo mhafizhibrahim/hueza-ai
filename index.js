@@ -24,7 +24,7 @@ const { screenshotWeb } = require('./browser-web.js');
 const { buatPanelWeb } = require('./panel-web.js');
 const countdown = require('./countdown.js');
 const { deteksiPermintaanProfil } = require('./maksud.js');
-const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaOpenMeteo, deteksiPeringatanDini, ambilPeringatanDini } = require('./bmkg.js');
+const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaOpenMeteo, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedCuaca, buatEmbedCuacaOpenMeteo, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
 
@@ -262,21 +262,7 @@ async function tanganiPesan(message) {
             if (!semua.length) throw new Error('daftar BMKG kosong');
             const cocok = semua.filter(g => cocokLokasi(g, mintaGempa.lokasi));
             const tampil = (mintaGempa.lokasi && cocok.length ? cocok : semua).slice(0, 3);
-            const baris = tampil.map(g => {
-                const jarak = mintaGempa.lokasi ? jarakKeKota(g, mintaGempa.lokasi) : null;
-                return `**M ${g.Magnitude}** — ${g.Tanggal}, ${g.Jam}\n${g.Wilayah}\nKedalaman ${g.Kedalaman}` +
-                    (jarak !== null ? `\nJarak dari ${mintaGempa.lokasi}: ±${jarak} km` : '') +
-                    (g.Dirasakan ? `\nDirasakan: ${g.Dirasakan}` : '') +
-                    (g.Potensi ? `\nPotensi: ${g.Potensi}` : '');
-            }).join('\n\n');
-            const embedGempa = new EmbedBuilder()
-                .setTitle('🌍 Info Gempa' + (mintaGempa.lokasi ? ' — ' + mintaGempa.lokasi.replace(/\b\w/g, c => c.toUpperCase()) : ' Terbaru'))
-                .setDescription((mintaGempa.lokasi && !cocok.length
-                    ? `Tidak ada catatan gempa untuk **${mintaGempa.lokasi}** di daftar terbaru BMKG. Ini gempa terbaru yang tercatat:\n\n`
-                    : '') + baris)
-                .setColor(0xe67e22)
-                .setFooter({ text: 'Sumber: BMKG (data terbuka)' })
-                .setTimestamp();
+            const embedGempa = buatEmbedGempa(tampil, mintaGempa.lokasi, cocok.length > 0);
             return message.reply({ content: 'Cek lengkapnya di: https://www.bmkg.go.id/gempabumi', embeds: [embedGempa] });
         } catch (e) {
             console.log('Gagal info gempa BMKG, fallback cari web:', e.message);
@@ -300,10 +286,7 @@ async function tanganiPesan(message) {
         try {
             const items = await ambilPeringatanDini(mintaPeringatan.saring);
             if (!items.length) return message.reply('⚠️ Tidak ada peringatan dini cuaca aktif' + (mintaPeringatan.saring ? ' untuk ' + mintaPeringatan.saring : '') + ' dari BMKG saat ini. Tetap waspada ya.');
-            const embedPeringatan = new EmbedBuilder()
-                .setTitle('⚠️ Peringatan Dini Cuaca BMKG' + (mintaPeringatan.saring ? ' — ' + mintaPeringatan.saring.replace(/\b\w/g, c => c.toUpperCase()) : ''))
-                .setDescription(items.slice(0, 4).map(x => `**${x.judul}**\n${x.deskripsi.slice(0, 350)}${x.deskripsi.length > 350 ? '…' : ''}\n[Detail](${x.link})`).join('\n\n').slice(0, 4000))
-                .setColor(0xf1c40f).setFooter({ text: 'Sumber: BMKG (peringatan dini cuaca)' }).setTimestamp();
+            const embedPeringatan = buatEmbedPeringatan(items, mintaPeringatan.saring);
             return message.reply({ embeds: [embedPeringatan] });
         } catch (e) {
             console.log('Gagal peringatan dini BMKG:', e.message);
@@ -317,23 +300,10 @@ async function tanganiPesan(message) {
     if (mintaCuaca) {
         try {
             const bmkg = await ambilCuacaBmkg(mintaCuaca.kota).catch(e => { console.log('Cuaca BMKG gagal:', e.message); return null; });
-            if (bmkg) {
-                const kini = bmkg.slot[0];
-                const jam = s => s.local_datetime.slice(11, 16);
-                const embedCuaca = new EmbedBuilder()
-                    .setTitle(`🌦️ Cuaca ${bmkg.lokasi.kotkab}, ${bmkg.lokasi.provinsi}`)
-                    .setDescription(`**${kini.weather_desc}** — ${kini.t}°C (pukul ${jam(kini)} waktu setempat)\nKelembapan ${kini.hu}% • Angin ${kini.ws} km/jam dari ${kini.wd} • Tutupan awan ${kini.tcc}%\n\n` +
-                        bmkg.slot.slice(1).map(s => `${jam(s)} — ${s.weather_desc}, ${s.t}°C`).join('\n'))
-                    .setColor(0x3498db).setFooter({ text: `Sumber: BMKG • ${bmkg.lokasi.kecamatan}/${bmkg.lokasi.desa}` }).setTimestamp();
-                return message.reply({ embeds: [embedCuaca] });
-            }
+            if (bmkg) return message.reply({ embeds: [buatEmbedCuaca(bmkg)] });
             const om = await ambilCuacaOpenMeteo(mintaCuaca.kota);
             if (!om) return message.reply(`🌦️ Kota "${mintaCuaca.kota}" tidak ketemu. Coba nama kota lain, mis. \`-ai cuaca di Ponorogo\`.`);
-            const embedOm = new EmbedBuilder()
-                .setTitle(`🌦️ Cuaca ${om.nama}`)
-                .setDescription(`**${om.deskripsi}** — ${om.kini.temperature_2m}°C\nKelembapan ${om.kini.relative_humidity_2m}% • Angin ${om.kini.wind_speed_10m} km/jam`)
-                .setColor(0x3498db).setFooter({ text: 'Sumber: Open-Meteo (kota ini di luar peta BMKG bot)' }).setTimestamp();
-            return message.reply({ embeds: [embedOm] });
+            return message.reply({ embeds: [buatEmbedCuacaOpenMeteo(om)] });
         } catch (e) {
             console.log('Gagal cuaca:', e.message);
             return message.reply('🌦️ Data cuaca lagi tidak terjangkau. Coba lagi sebentar ya.');

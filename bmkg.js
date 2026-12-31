@@ -4,6 +4,7 @@
 // - Peringatan dini cuaca: feed RSS/CAP resmi bmkg.go.id/alerts/nowcast
 // Kualitas udara (IKU) dan maritim tidak punya JSON publik yang andal
 // (IKU terhalang Cloudflare), jadi tidak dipaksakan.
+const { EmbedBuilder } = require('discord.js');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', 'Accept': 'application/json' };
 // UA "Mozilla/5.0" polos ditolak BMKG (403); pakai UA browser lengkap.
 
@@ -109,7 +110,7 @@ function deteksiPermintaanCuaca(teks) {
         const kota = m[1].trim().split(/\s+/).filter(k => !buang.test(k)).join(' ').toLowerCase();
         if (kota) return { kota };
     }
-    return { kota: 'ponorogo' }; // tanpa kota = kota asal owner
+    return { kota: 'ponorogo' }; // tanpa kota = kota asal Hapis
 }
 
 async function ambilCuacaBmkg(kota) {
@@ -122,7 +123,7 @@ async function ambilCuacaBmkg(kota) {
     if (!slot.length) throw new Error('prakiraan BMKG kosong');
     const sekarangWib = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
     const mulai = Math.max(0, slot.findIndex(s => s.local_datetime >= sekarangWib) - 0);
-    return { lokasi: d.lokasi, slot: slot.slice(mulai === -1 ? 0 : mulai, (mulai === -1 ? 0 : mulai) + 5) };
+    return { lokasi: d.lokasi, slot: slot.slice(mulai === -1 ? 0 : mulai, (mulai === -1 ? 0 : mulai) + 7) };
 }
 
 // Cadangan kota di luar peta: Open-Meteo (gratis tanpa key), dilabeli jelas.
@@ -160,8 +161,148 @@ async function ambilPeringatanDini(saring) {
     return items;
 }
 
+// --- Embed cantik ------------------------------------------------------
+// Ikon cuaca BMKG berupa SVG yang tidak dirender Discord, jadi dipakai
+// emoji per kondisi + warna embed mengikuti kondisi.
+function emojiCuaca(deskripsi, jam) {
+    const d = String(deskripsi || '').toLowerCase();
+    const malam = jam !== undefined && (jam >= 18 || jam < 5);
+    if (/petir/.test(d)) return '⛈️';
+    if (/hujan lebat|hujan sedang/.test(d)) return '🌧️';
+    if (/hujan/.test(d)) return '🌦️';
+    if (/kabut|asap|udara kabur/.test(d)) return '🌫️';
+    if (/mendung/.test(d)) return '🌥️';
+    if (/cerah berawan/.test(d)) return malam ? '🌙' : '🌤️';
+    if (/berawan/.test(d)) return malam ? '☁️' : '⛅';
+    if (/cerah/.test(d)) return malam ? '🌙' : '☀️';
+    return '🌡️';
+}
+
+function warnaCuaca(deskripsi) {
+    const d = String(deskripsi || '').toLowerCase();
+    if (/petir/.test(d)) return 0x8e44ad;
+    if (/hujan/.test(d)) return 0x2471a3;
+    if (/kabut|asap|udara kabur/.test(d)) return 0x95a5a6;
+    if (/mendung|berawan/.test(d)) return 0x5d8aa8;
+    if (/cerah/.test(d)) return 0xf39c12;
+    return 0x3498db;
+}
+
+const ARAH_ANGIN = { N: 'Utara', NE: 'Timur Laut', E: 'Timur', SE: 'Tenggara', S: 'Selatan', SW: 'Barat Daya', W: 'Barat', NW: 'Barat Laut' };
+const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const kapital = s => String(s || '').replace(/\b\w/g, c => c.toUpperCase());
+const angkaId = n => String(n).replace('.', ',');
+
+function bagianWaktu(localDatetime) {
+    const [tgl, jam] = String(localDatetime || '').split(' ');
+    const [y, m, d] = (tgl || '').split('-').map(Number);
+    const hari = y ? HARI[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] : '';
+    return {
+        tanggal: tgl, jam: (jam || '').slice(0, 5).replace(':', '.'),
+        jamAngka: Number((jam || '0').slice(0, 2)),
+        label: y ? `${hari}, ${d} ${BULAN[m - 1]} ${y}` : '',
+        labelPendek: y ? `${d} ${BULAN[m - 1]}` : '',
+    };
+}
+
+function buatEmbedCuaca(bmkg) {
+    const kini = bmkg.slot[0];
+    const w = bagianWaktu(kini.local_datetime);
+    const emoji = emojiCuaca(kini.weather_desc, w.jamAngka);
+    const embed = new EmbedBuilder()
+        .setAuthor({ name: 'Prakiraan Cuaca BMKG' })
+        .setTitle(`${emoji} Cuaca ${bmkg.lokasi.kotkab}, ${bmkg.lokasi.provinsi}`)
+        .setDescription(`# ${kini.t}°C\n**${kini.weather_desc}** · ${w.label} pukul ${w.jam} WIB`)
+        .setColor(warnaCuaca(kini.weather_desc))
+        .addFields(
+            { name: '💧 Kelembapan', value: `**${kini.hu}%**`, inline: true },
+            { name: '💨 Angin', value: `**${angkaId(kini.ws)} km/jam**\ndari ${ARAH_ANGIN[kini.wd] || kini.wd || '-'}`, inline: true },
+            { name: '☁️ Tutupan Awan', value: `**${kini.tcc}%**`, inline: true },
+        );
+    const berikut = bmkg.slot.slice(1, 7);
+    if (berikut.length) {
+        embed.addFields({ name: '🕐 Prakiraan Berikutnya', value: '​' });
+        for (const s of berikut) {
+            const ws = bagianWaktu(s.local_datetime);
+            embed.addFields({
+                name: `${emojiCuaca(s.weather_desc, ws.jamAngka)} ${ws.jam}${ws.tanggal !== w.tanggal ? ' · ' + ws.labelPendek : ''}`,
+                value: `**${s.weather_desc}**\n🌡️ ${s.t}°C · 💧 ${s.hu}%`,
+                inline: true,
+            });
+        }
+    }
+    return embed
+        .setFooter({ text: `Sumber: BMKG • ${bmkg.lokasi.kecamatan}/${bmkg.lokasi.desa}` })
+        .setTimestamp();
+}
+
+function buatEmbedCuacaOpenMeteo(om) {
+    return new EmbedBuilder()
+        .setAuthor({ name: 'Prakiraan Cuaca' })
+        .setTitle(`${emojiCuaca(om.deskripsi)} Cuaca ${om.nama}`)
+        .setDescription(`# ${angkaId(om.kini.temperature_2m)}°C\n**${om.deskripsi}**`)
+        .setColor(warnaCuaca(om.deskripsi))
+        .addFields(
+            { name: '💧 Kelembapan', value: `**${om.kini.relative_humidity_2m}%**`, inline: true },
+            { name: '💨 Angin', value: `**${angkaId(om.kini.wind_speed_10m)} km/jam**`, inline: true },
+        )
+        .setFooter({ text: 'Sumber: Open-Meteo (kota ini di luar peta BMKG bot)' })
+        .setTimestamp();
+}
+
+function titikMagnitudo(m) {
+    const n = Number(m) || 0;
+    return n >= 6 ? '🔴' : n >= 5 ? '🟠' : n >= 4 ? '🟡' : '🟢';
+}
+
+function buatEmbedGempa(tampil, lokasi, adaCocok) {
+    const maks = Math.max(...tampil.map(g => Number(g.Magnitude) || 0));
+    const embed = new EmbedBuilder()
+        .setAuthor({ name: 'Info Gempa BMKG' })
+        .setTitle('🌍 Info Gempa' + (lokasi ? ' — ' + kapital(lokasi) : ' Terbaru'))
+        .setURL('https://www.bmkg.go.id/gempabumi')
+        .setColor(maks >= 6 ? 0xc0392b : maks >= 5 ? 0xe67e22 : 0xf1c40f);
+    if (lokasi && !adaCocok) {
+        embed.setDescription(`Tidak ada catatan gempa untuk **${kapital(lokasi)}** di daftar terbaru BMKG. Ini gempa terbaru yang tercatat:`);
+    }
+    for (const g of tampil) {
+        const jarak = lokasi ? jarakKeKota(g, lokasi) : null;
+        const baris = [
+            `📍 ${g.Wilayah}`,
+            `⬇️ Kedalaman **${g.Kedalaman}**` + (jarak !== null ? ` · 📏 ±${jarak} km dari ${kapital(lokasi)}` : ''),
+        ];
+        if (g.Potensi) baris.push(`🌊 ${g.Potensi}`);
+        if (g.Dirasakan) baris.push(`🏠 Dirasakan: ${g.Dirasakan.length > 300 ? g.Dirasakan.slice(0, 300) + '…' : g.Dirasakan}`);
+        embed.addFields({
+            name: `${titikMagnitudo(g.Magnitude)} M ${angkaId(g.Magnitude)} — ${g.Tanggal}, ${String(g.Jam || '').replace(/:/g, '.')}`,
+            value: baris.join('\n').slice(0, 1024),
+        });
+    }
+    if (tampil[0] && tampil[0].Shakemap) {
+        embed.setImage('https://data.bmkg.go.id/DataMKG/TEWS/' + tampil[0].Shakemap);
+    }
+    return embed.setFooter({ text: 'Sumber: BMKG (data terbuka)' }).setTimestamp();
+}
+
+function buatEmbedPeringatan(items, saring) {
+    const embed = new EmbedBuilder()
+        .setAuthor({ name: 'Peringatan Dini Cuaca BMKG' })
+        .setTitle('⚠️ Peringatan Dini Cuaca' + (saring ? ' — ' + kapital(saring) : ''))
+        .setColor(items.some(x => /petir|lebat|ekstrem/i.test(x.judul)) ? 0xe67e22 : 0xf1c40f);
+    for (const x of items.slice(0, 4)) {
+        embed.addFields({
+            name: `⚠️ ${x.judul}`.slice(0, 256),
+            value: `${x.deskripsi.slice(0, 380)}${x.deskripsi.length > 380 ? '…' : ''}\n[Detail di BMKG](${x.link})`.slice(0, 1024),
+        });
+    }
+    return embed.setFooter({ text: 'Sumber: BMKG (peringatan dini cuaca)' }).setTimestamp();
+}
+
 module.exports = {
     KOTA, deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota,
     deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaOpenMeteo,
     deteksiPeringatanDini, ambilPeringatanDini,
+    emojiCuaca, warnaCuaca, buatEmbedCuaca, buatEmbedCuacaOpenMeteo,
+    buatEmbedGempa, buatEmbedPeringatan,
 };
