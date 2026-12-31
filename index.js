@@ -23,6 +23,8 @@ const { buatPantauWeb } = require('./pantau-web.js');
 const { screenshotWeb } = require('./browser-web.js');
 const { buatPanelWeb } = require('./panel-web.js');
 const countdown = require('./countdown.js');
+const { deteksiPermintaanProfil } = require('./maksud.js');
+const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaOpenMeteo, deteksiPeringatanDini, ambilPeringatanDini } = require('./bmkg.js');
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
 
@@ -250,9 +252,97 @@ async function tanganiPesan(message) {
         }
     }
 
+    // HuezaAI dev (31 Des 2026): info gempa langsung dari data terbuka BMKG,
+    // sebelum klasifikasi maksud. "info gempa tadi pagi di Ponorogo" harus
+    // dijawab data gempa, bukan profil pengirim.
+    const mintaGempa = deteksiPermintaanGempa(actualMessage);
+    if (mintaGempa) {
+        try {
+            const semua = await daftarGempa();
+            if (!semua.length) throw new Error('daftar BMKG kosong');
+            const cocok = semua.filter(g => cocokLokasi(g, mintaGempa.lokasi));
+            const tampil = (mintaGempa.lokasi && cocok.length ? cocok : semua).slice(0, 3);
+            const baris = tampil.map(g => {
+                const jarak = mintaGempa.lokasi ? jarakKeKota(g, mintaGempa.lokasi) : null;
+                return `**M ${g.Magnitude}** — ${g.Tanggal}, ${g.Jam}\n${g.Wilayah}\nKedalaman ${g.Kedalaman}` +
+                    (jarak !== null ? `\nJarak dari ${mintaGempa.lokasi}: ±${jarak} km` : '') +
+                    (g.Dirasakan ? `\nDirasakan: ${g.Dirasakan}` : '') +
+                    (g.Potensi ? `\nPotensi: ${g.Potensi}` : '');
+            }).join('\n\n');
+            const embedGempa = new EmbedBuilder()
+                .setTitle('🌍 Info Gempa' + (mintaGempa.lokasi ? ' — ' + mintaGempa.lokasi.replace(/\b\w/g, c => c.toUpperCase()) : ' Terbaru'))
+                .setDescription((mintaGempa.lokasi && !cocok.length
+                    ? `Tidak ada catatan gempa untuk **${mintaGempa.lokasi}** di daftar terbaru BMKG. Ini gempa terbaru yang tercatat:\n\n`
+                    : '') + baris)
+                .setColor(0xe67e22)
+                .setFooter({ text: 'Sumber: BMKG (data terbuka)' })
+                .setTimestamp();
+            return message.reply({ content: 'Cek lengkapnya di: https://www.bmkg.go.id/gempabumi', embeds: [embedGempa] });
+        } catch (e) {
+            console.log('Gagal info gempa BMKG, fallback cari web:', e.message);
+            try {
+                const items = await cariWeb('gempa ' + (mintaGempa.lokasi || 'indonesia') + ' hari ini');
+                if (items.length) {
+                    const embedCari = new EmbedBuilder()
+                        .setTitle('🌍 Info Gempa' + (mintaGempa.lokasi ? ' — ' + mintaGempa.lokasi : ''))
+                        .setDescription(items.slice(0, 4).map(x => `• [${x.judul}](${x.link})`).join('\n'))
+                        .setColor(0xe67e22).setFooter({ text: 'Sumber: pencarian berita (BMKG tidak terjangkau)' }).setTimestamp();
+                    return message.reply({ embeds: [embedCari] });
+                }
+            } catch (e2) { console.log('Gagal cari web gempa:', e2.message); }
+            return message.reply('🌍 Maaf, data gempa BMKG lagi tidak terjangkau. Coba lagi sebentar, atau cek https://www.bmkg.go.id/gempabumi');
+        }
+    }
+
+    // HuezaAI dev (31 Des 2026): peringatan dini cuaca BMKG (feed RSS/CAP resmi).
+    const mintaPeringatan = deteksiPeringatanDini(actualMessage);
+    if (mintaPeringatan) {
+        try {
+            const items = await ambilPeringatanDini(mintaPeringatan.saring);
+            if (!items.length) return message.reply('⚠️ Tidak ada peringatan dini cuaca aktif' + (mintaPeringatan.saring ? ' untuk ' + mintaPeringatan.saring : '') + ' dari BMKG saat ini. Tetap waspada ya.');
+            const embedPeringatan = new EmbedBuilder()
+                .setTitle('⚠️ Peringatan Dini Cuaca BMKG' + (mintaPeringatan.saring ? ' — ' + mintaPeringatan.saring.replace(/\b\w/g, c => c.toUpperCase()) : ''))
+                .setDescription(items.slice(0, 4).map(x => `**${x.judul}**\n${x.deskripsi.slice(0, 350)}${x.deskripsi.length > 350 ? '…' : ''}\n[Detail](${x.link})`).join('\n\n').slice(0, 4000))
+                .setColor(0xf1c40f).setFooter({ text: 'Sumber: BMKG (peringatan dini cuaca)' }).setTimestamp();
+            return message.reply({ embeds: [embedPeringatan] });
+        } catch (e) {
+            console.log('Gagal peringatan dini BMKG:', e.message);
+            return message.reply('⚠️ Data peringatan dini BMKG lagi tidak terjangkau. Cek https://www.bmkg.go.id/cuaca/peringatan-dini-cuaca');
+        }
+    }
+
+    // HuezaAI dev (31 Des 2026): prakiraan cuaca BMKG per kelurahan untuk kota
+    // yang dikenal; kota lain lewat Open-Meteo dan dilabeli apa adanya.
+    const mintaCuaca = deteksiPermintaanCuaca(actualMessage);
+    if (mintaCuaca) {
+        try {
+            const bmkg = await ambilCuacaBmkg(mintaCuaca.kota).catch(e => { console.log('Cuaca BMKG gagal:', e.message); return null; });
+            if (bmkg) {
+                const kini = bmkg.slot[0];
+                const jam = s => s.local_datetime.slice(11, 16);
+                const embedCuaca = new EmbedBuilder()
+                    .setTitle(`🌦️ Cuaca ${bmkg.lokasi.kotkab}, ${bmkg.lokasi.provinsi}`)
+                    .setDescription(`**${kini.weather_desc}** — ${kini.t}°C (pukul ${jam(kini)} waktu setempat)\nKelembapan ${kini.hu}% • Angin ${kini.ws} km/jam dari ${kini.wd} • Tutupan awan ${kini.tcc}%\n\n` +
+                        bmkg.slot.slice(1).map(s => `${jam(s)} — ${s.weather_desc}, ${s.t}°C`).join('\n'))
+                    .setColor(0x3498db).setFooter({ text: `Sumber: BMKG • ${bmkg.lokasi.kecamatan}/${bmkg.lokasi.desa}` }).setTimestamp();
+                return message.reply({ embeds: [embedCuaca] });
+            }
+            const om = await ambilCuacaOpenMeteo(mintaCuaca.kota);
+            if (!om) return message.reply(`🌦️ Kota "${mintaCuaca.kota}" tidak ketemu. Coba nama kota lain, mis. \`-ai cuaca di Ponorogo\`.`);
+            const embedOm = new EmbedBuilder()
+                .setTitle(`🌦️ Cuaca ${om.nama}`)
+                .setDescription(`**${om.deskripsi}** — ${om.kini.temperature_2m}°C\nKelembapan ${om.kini.relative_humidity_2m}% • Angin ${om.kini.wind_speed_10m} km/jam`)
+                .setColor(0x3498db).setFooter({ text: 'Sumber: Open-Meteo (kota ini di luar peta BMKG bot)' }).setTimestamp();
+            return message.reply({ embeds: [embedOm] });
+        } catch (e) {
+            console.log('Gagal cuaca:', e.message);
+            return message.reply('🌦️ Data cuaca lagi tidak terjangkau. Coba lagi sebentar ya.');
+        }
+    }
+
     // HuezaAI dev (31 Des 2026): Gemini mengenali maksud pesan bebas,
     // biar fitur jalan tanpa kata kunci persis.
-    if (message.guild && actualMessage.length < 120) {
+    if (message.guild && actualMessage.length < 120 && !deteksiPermintaanProfil(actualMessage, [...message.mentions.users.values()].filter(u => u.id !== client.user.id).map(u => u.id))) {
         try {
             const klas = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: `Klasifikasikan maksud pesan Discord ini. Balas HANYA satu kata: LEVEL (nanya level/XP sendiri, BUKAN nanya profil), LEADERBOARD (nanya peringkat member), KUIS (minta kuis/tebak-tebakan), KLASEMEN_BOLA (nanya klasemen/peringkat tim liga bola), KLASEMEN_F1 (nanya klasemen F1), KURS (nanya kurs mata uang/dollar), JADWAL_BOLA (nanya jadwal/hasil pertandingan bola), LAINNYA.\nPesan: "${actualMessage}"`, config: { maxOutputTokens: 10 } });
             const maksud = (klas.text || '').trim().toUpperCase();
@@ -452,11 +542,15 @@ async function tanganiPesan(message) {
         } catch (e) { console.log('Gagal jadwal bola:', e.message); }
     }
 
-    // HuezaAI dev (31 Des 2026): info profil orang lengkap.
-    if (!/(admin|owner|pemilik)/i.test(actualMessage) && /(profil|profile|info|siapa)/i.test(actualMessage) && (message.mentions.users.size > 0 || /(profilku|profil saya|profil aku)/i.test(actualMessage))) {
+    // HuezaAI dev (31 Des 2026): info profil orang lengkap. HANYA permintaan
+    // profil eksplisit; kata "info"/"siapa" saja tidak cukup dan mention
+    // bot sendiri tidak terhitung ("info gempa..." pernah salah masuk sini
+    // lalu menampilkan profil pengirim).
+    const disebutProfil = [...message.mentions.users.values()].filter(u => u.id !== client.user.id);
+    const mintaProfil = deteksiPermintaanProfil(actualMessage, disebutProfil.map(u => u.id));
+    if (mintaProfil) {
         try {
-            const disebut = [...message.mentions.users.values()].filter(u => u.id !== client.user.id);
-            const targetUser = /(profilku|profil saya|profil aku)/i.test(actualMessage) ? message.author : (disebut[0] || message.author);
+            const targetUser = mintaProfil.sendiri ? message.author : disebutProfil[0];
             const full = await client.users.fetch(targetUser.id, { force: true }).catch(() => targetUser);
             const member = message.guild ? await message.guild.members.fetch(targetUser.id).catch(() => null) : null;
             const tgl = (d) => d ? new Date(d).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-';

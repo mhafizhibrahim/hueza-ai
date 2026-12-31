@@ -4,6 +4,8 @@ const { klasemen } = require('./klasemen.js');
 const countdown = require('./countdown.js');
 const { namaModernChannel } = require('./percantik.js');
 const { deteksiPermintaanLagu } = require('./spotify.js');
+const { deteksiPermintaanProfil } = require('./maksud.js');
+const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, deteksiPeringatanDini, ambilPeringatanDini } = require('./bmkg.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -45,5 +47,39 @@ const { deteksiPermintaanLagu } = require('./spotify.js');
         deteksiPermintaanLagu('berita lagu viral hari ini') === null
         && deteksiPermintaanLagu('berita indonesia hari ini') === null
         && deteksiPermintaanLagu('cari tahu harga emas hari ini') === null);
+    await tes('Info gempa ke handler gempa, bukan profil', async () => {
+        const g = deteksiPermintaanGempa('info gempa tadi pagi di ponorogo');
+        return g && g.lokasi === 'ponorogo'
+            && deteksiPermintaanProfil('info gempa tadi pagi di ponorogo', []) === null
+            && deteksiPermintaanGempa('gempa terbaru').lokasi === ''
+            && deteksiPermintaanGempa('halo apa kabar') === null;
+    });
+    await tes('Profil hanya permintaan eksplisit', async () =>
+        deteksiPermintaanProfil('profilku', []).sendiri === true
+        && deteksiPermintaanProfil('profil dia dong', ['123']).sendiri === false
+        && deteksiPermintaanProfil('siapa dia', ['123']).sendiri === false
+        && deteksiPermintaanProfil('info server ini', ['123']) === null
+        && deteksiPermintaanProfil('siapa admin server ini', ['123']) === null
+        && deteksiPermintaanProfil('info cuaca hari ini', []) === null);
+    await tes('Data gempa BMKG terbaca', async () => {
+        const semua = await daftarGempa();
+        return semua.length > 0 && !!semua[0].Magnitude && !!semua[0].Wilayah
+            && cocokLokasi(semua[0], '') === true;
+    });
+    await tes('Cuaca BMKG Ponorogo terbaca', async () => {
+        const c = await ambilCuacaBmkg('ponorogo');
+        return c && c.lokasi.kotkab === 'Ponorogo' && c.slot.length > 0 && !!c.slot[0].weather_desc
+            && deteksiPermintaanCuaca('cuaca di surabaya').kota === 'surabaya'
+            && deteksiPermintaanCuaca('cuaca hari ini').kota === 'ponorogo'
+            && deteksiPermintaanCuaca('info gempa di ponorogo') === null;
+    });
+    await tes('Peringatan dini BMKG terbaca', async () => {
+        const items = await ambilPeringatanDini('');
+        return Array.isArray(items) && deteksiPeringatanDini('peringatan dini cuaca jawa timur') !== null
+            && deteksiPeringatanDini('cuaca di ponorogo') === null;
+    });
+    await tes('Jarak gempa ke Ponorogo masuk akal', async () =>
+        jarakKeKota({ Coordinates: '-9.69,111.77' }, 'ponorogo') > 150
+        && jarakKeKota({ Coordinates: '-9.69,111.77' }, 'ponorogo') < 260);
     console.log(hasil.join('\n'));
 })();
