@@ -4,7 +4,7 @@
 // - Peringatan dini cuaca: feed RSS/CAP resmi bmkg.go.id/alerts/nowcast
 // Kualitas udara (IKU) dan maritim tidak punya JSON publik yang andal
 // (IKU terhalang Cloudflare), jadi tidak dipaksakan.
-// Embed cuaca lengkap meniru contoh Hapis (31 Des 2026): kondisi saat ini
+// Embed cuaca lengkap meniru contoh owner (31 Des 2026): kondisi saat ini
 // dari BMKG; peluang hujan, prakiraan per jam hari ini, dan prakiraan
 // 1 minggu dari Open-Meteo (BMKG hanya ~3 hari, slot 3 jam, tanpa peluang
 // hujan), sumber tiap bagian dilabeli jujur di footer. Grafik suhu dibuat
@@ -116,7 +116,7 @@ function deteksiPermintaanCuaca(teks) {
         const kota = m[1].trim().split(/\s+/).filter(k => !buang.test(k)).join(' ').toLowerCase();
         if (kota) return { kota };
     }
-    return { kota: 'ponorogo' }; // tanpa kota = kota asal Hapis
+    return { kota: 'ponorogo' }; // tanpa kota = kota asal owner
 }
 
 async function ambilCuacaBmkg(kota) {
@@ -315,7 +315,7 @@ function buatEmbedCuacaOpenMeteo(om) {
         .setTimestamp();
 }
 
-// --- Cuaca lengkap gaya contoh Hapis -----------------------------------
+// --- Cuaca lengkap gaya contoh owner -----------------------------------
 // Kota dikenal: kondisi saat ini dari BMKG + pelengkap Open-Meteo.
 // Kota lain: Open-Meteo penuh. Open-Meteo gagal tapi BMKG ada: tampil
 // seadanya dari slot BMKG (tanpa peluang hujan/mingguan).

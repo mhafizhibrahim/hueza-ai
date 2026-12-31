@@ -57,18 +57,21 @@ async function cariYoutube(judul, artis) {
     return `https://www.youtube.com/watch?v=${m[1]}`;
 }
 
-// Deteksi permintaan lagu SEBELUM web search: "search Judul - Artis"
-// harus ke Spotify, bukan berita. Berita eksplisit bukan permintaan lagu.
+// HuezaAI dev (31 Des 2026): deteksi permintaan lagu SEBELUM web search.
+// "search Dahlia - Sadewok" harus ke Spotify, bukan berita karangan.
+// Berita eksplisit ("berita lagu viral hari ini") bukan permintaan lagu.
 function deteksiPermintaanLagu(teks) {
     const t = String(teks || '').trim();
     if (!t || t.length > 160) return null;
     const beritaEksplisit = /\b(berita|news|viral|terbaru|terkini|hari ini|fakta|info|kabar)\b/i.test(t);
+    // "cari lagu X" / "carikan song X" / "lagu X" / "putar lagu X"
     let m = t.match(/^(?:tolong\s+|coba\s+|dong\s+)?(?:cari(?:kan|in)?|search|find|putar(?:kan)?|play|dengerin|dengarkan)\s+(?:lagu|song|musik|music)\s+(.+)$/i)
         || t.match(/^(?:lagu|song)\s+(.+)$/i);
     if (m) {
         const q = m[1].replace(/\s+(dong|ya|nih|please)$/i, '').trim();
         return q.length >= 2 ? q : null;
     }
+    // "search Judul - Artis" / "cari Judul - Artis" (tanpa kata lagu)
     m = t.match(/^(?:tolong\s+|coba\s+)?(?:search|cari(?:kan|in)?|find)\s+(.+?)\s+[-–—]\s+(.+)$/i);
     if (m && !beritaEksplisit) return `${m[1].trim()} ${m[2].trim()}`;
     return null;

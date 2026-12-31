@@ -2,5 +2,8 @@
   "token": "YOUR_DISCORD_BOT_TOKEN",
   "geminiKey": "YOUR_GEMINI_API_KEY",
   "groqKey": "YOUR_GROQ_API_KEY_OPTIONAL",
-  "ownerId": "YOUR_DISCORD_USER_ID"
+  "ownerId": "YOUR_DISCORD_USER_ID",
+  "ownerAliases": [
+    "YOUR_NAME_ALIASES_TO_REDACT"
+  ]
 }

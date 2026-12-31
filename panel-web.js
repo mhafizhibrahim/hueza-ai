@@ -9,8 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const config = require('./config.json');
-const OWNER_ID = String(config.ownerId || '');
+const OWNER_ID = String((() => { try { return require('./config.json').ownerId; } catch (_) { return ''; } })() || '');
 const DIR = path.join(__dirname, 'panel-web');
 const DIR_REQ = path.join(DIR, 'requests');
 const DIR_RES = path.join(DIR, 'responses');
