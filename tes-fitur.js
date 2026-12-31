@@ -47,7 +47,7 @@ const videoLirik = require('./video.js');
         const editan = []; const terkirim = [];
         const pesanPalsu = {
             attachments: { first: () => ({ id: '123', name: 'countdown.gif', url: 'https://cdn.example/countdown.gif' }) },
-            edit: async (payload) => { editan.push({ ...payload.embeds[0].toJSON(), lampiranDipertahankan: !!(payload.attachments && payload.attachments[0] && payload.attachments[0].id === '123') }); },
+            edit: async (payload) => { editan.push({ ...payload.embeds[0].toJSON(), lampiranDipertahankan: !!(payload.attachments && payload.attachments[0] && payload.attachments[0].id === '123' && payload.attachments[0].filename === 'countdown.gif') }); },
             channel: { send: async (payload) => { terkirim.push(payload.content); } },
         };
         const entri = countdown.mulaiCountdownLive(pesanPalsu, EmbedBuilder, pilihan, { intervalMs: () => 400 });
@@ -56,7 +56,7 @@ const videoLirik = require('./video.js');
         const detikTerlihat = editan.map(e => (e.fields || []).find(f => /Detik/.test(f.name))?.value);
         return editan.length >= 3
             && /LIVE/.test(editan[0].description)
-            && editan[0].image.url === 'attachment://countdown.gif' && editan.every(e => e.lampiranDipertahankan)
+            && editan.every(e => e.image && e.image.url === 'attachment://countdown.gif') && editan.every(e => e.lampiranDipertahankan)
             && new Set(detikTerlihat).size >= 2
             && /Waktunya tiba/.test(editan[editan.length - 1].description)
             && terkirim.length === 1 && /Waktunya tiba/.test(terkirim[0])
@@ -95,10 +95,13 @@ const videoLirik = require('./video.js');
         const pilihan = countdown.parseCountdown('countdown 9 menit', Date.now());
         const editan = [];
         const pesanPalsu = {
-            attachments: { first: () => ({ id: '111', name: 'countdown.gif', url: 'https://cdn.example/lama.gif' }) },
+            // Seperti Discord asli: lampiran ditelan embed, attachments
+            // kosong, ID hanya ada di URL gambar embed.
+            attachments: { first: () => undefined },
+            embeds: [{ image: { url: 'https://cdn.discordapp.com/attachments/111/999/countdown.gif?ex=abc&is=def&hm=ghi&' } }],
             edit: async (payload) => {
                 editan.push(payload);
-                return { attachments: { first: () => ({ id: '222', name: 'countdown.gif', url: 'https://cdn.example/baru.gif' }) } };
+                return { attachments: { first: () => undefined }, embeds: [{ image: { url: 'https://cdn.discordapp.com/attachments/111/222/countdown.gif?ex=abc&is=def&hm=ghi&' } }] };
             },
             channel: { send: async () => {} },
         };
@@ -112,8 +115,22 @@ const videoLirik = require('./video.js');
         if (!entri) return false;
         await new Promise(r => setTimeout(r, 1200));
         entri.berhenti();
-        const ganti = editan.find(e => e.files && e.files[0] && e.files[0].buf.toString() === 'GIF89a-baru');
-        return renderDipanggil >= 1 && !!ganti && countdown.jumlahLive() === 0;
+        const idxGanti = editan.findIndex(e => e.files && e.files[0] && e.files[0].buf.toString() === 'GIF89a-baru');
+        const ganti = editan[idxGanti];
+        const sesudah = editan.slice(idxGanti + 1);
+        // Edit sebelum penggantian menyebut ID dari URL embed (999);
+        // edit penggantian mengunggah file baru; edit sesudahnya
+        // menyebut ID lampiran baru (222) + filename, embed tetap
+        // attachment:// — bentuk yang terbukti termuat di Discord.
+        const sebelum = editan.slice(0, idxGanti);
+        return renderDipanggil >= 1 && !!ganti
+            && sebelum.length >= 1
+            && sebelum.every(e => e.attachments && e.attachments[0] && e.attachments[0].id === '999' && e.attachments[0].filename === 'countdown.gif')
+            && ganti.embeds[0].toJSON().image.url === 'attachment://countdown.gif'
+            && sesudah.length >= 1
+            && sesudah.every(e => e.embeds[0].toJSON().image.url === 'attachment://countdown.gif'
+                && e.attachments && e.attachments[0] && e.attachments[0].id === '222' && e.attachments[0].filename === 'countdown.gif')
+            && countdown.jumlahLive() === 0;
     });
     await tes('Percantik: emoji beda per fungsi channel', async () => {
         const contoh = [

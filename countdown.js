@@ -1,4 +1,4 @@
-// HuezaAI dev (31 Des 2026): countdown fleksibel dengan GIF animasi lokal
+// Countdown fleksibel dengan GIF animasi lokal
 // (SVG -> sharp -> encoder GIF sendiri), tanpa API eksternal.
 // Target bisa durasi ("10 menit"), tahun baru ("2028"), atau tanggal/jam
 // tertentu ("besok jam 7", "17 Agustus 2027"). Tanpa argumen: tahun baru
@@ -554,11 +554,22 @@ function jumlahLive() { return liveAktif.size; }
 function ambilLampiran(pesan) {
     try {
         const lampiran = pesan.attachments;
-        if (!lampiran) return null;
-        const pertama = typeof lampiran.first === 'function'
-            ? lampiran.first()
-            : [...lampiran.values()][0];
-        return pertama && pertama.id ? pertama : null;
+        if (lampiran) {
+            const pertama = typeof lampiran.first === 'function'
+                ? lampiran.first()
+                : [...lampiran.values()][0];
+            if (pertama && pertama.id) return pertama;
+        }
+        // Discord "memakan" lampiran yang ditunjuk attachment:// ke dalam
+        // embed: daftar attachments pesan jadi KOSONG dan ID lampiran
+        // hanya tersisa di URL gambar embed. Tanpa ID ini edit berikutnya
+        // tidak bisa mempertahankan gambar ("image failed to load",
+        // laporan Hapis 1 Jan 2027; terbukti lewat eksperimen REST).
+        const embed = pesan.embeds && pesan.embeds[0];
+        const url = embed && ((embed.image && embed.image.url) || (embed.data && embed.data.image && embed.data.image.url));
+        const cocok = url && String(url).match(/\/attachments\/\d+\/(\d+)\/([^?]+)/);
+        if (cocok) return { id: cocok[1], name: decodeURIComponent(cocok[2]), url: String(url) };
+        return null;
     } catch (_) { return null; }
 }
 
@@ -594,9 +605,16 @@ function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
     const bisaGantiGif = () => Boolean(buatLampiran && gifBerakhirPada);
     const payloadEdit = (embed, lampiranBaru) => {
         if (lampiranBaru) return { embeds: [embed], files: [lampiranBaru], attachments: [] };
-        return lampiranAsli ? { embeds: [embed], attachments: [lampiranAsli] } : { embeds: [embed] };
+        // Pertahankan lampiran dengan menyebut ID + filename-nya; embed
+        // menunjuk attachment://namaFile. Bentuk inilah yang membuat
+        // Discord menelan lampiran kembali ke dalam embed (terbukti
+        // eksperimen REST 1 Jan 2027). Menunjuk URL CDN di embed malah
+        // menghasilkan gambar 0x0 yang gagal dimuat di klien.
+        return lampiranAsli
+            ? { embeds: [embed], attachments: [{ id: String(lampiranAsli.id), filename: info.namaFile }] }
+            : { embeds: [embed] };
     };
-    const urlGambarKini = () => (lampiranAsli || bisaGantiGif()) ? undefined : null;
+    const urlGambarKini = (lampiranBaru) => (lampiranBaru || lampiranAsli) ? undefined : null;
     let dimatikan = false;
     let timer = null;
     let editTerakhirPada = 0;
@@ -651,7 +669,7 @@ function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
             siapkanRenderBerikut(kini);
             if (sisa <= 0) {
                 const lampiranBaru = await ambilGifBaru(kini).catch(() => null);
-                await pesan.edit(payloadEdit(embedCountdown(EmbedBuilder, kini, info, { urlGambar: urlGambarKini() }), lampiranBaru));
+                await pesan.edit(payloadEdit(embedCountdown(EmbedBuilder, kini, info, { urlGambar: urlGambarKini(lampiranBaru) }), lampiranBaru));
                 const perayaan = info.jenis === 'tahun-baru'
                     ? `🎆 **Selamat Tahun Baru ${info.tahun}!** 🎉`
                     : `🎉 **Waktunya tiba: ${info.labelTarget}!**`;
@@ -679,12 +697,18 @@ function mulaiCountdownLive(pesan, EmbedBuilder, pilihan, opsi = {}) {
                     live: true,
                     intervalDetik: modeDetik(sisa) ? 1 : 60,
                     tanpaDetik: !modeDetik(sisa),
-                    urlGambar: urlGambarKini(),
+                    urlGambar: urlGambarKini(lampiranBaru),
                 }), lampiranBaru));
                 editTerakhirPada = saatEdit;
                 if (lampiranBaru) {
-                    const baru = ambilLampiran(hasil) || ambilLampiran(pesan);
-                    if (baru) lampiranAsli = baru;
+                    // Edit berikutnya harus menyebut ID lampiran BARU ini
+                    // (dari URL gambar embed hasil edit); ID lama sudah mati.
+                    let baru = ambilLampiran(hasil);
+                    if ((!baru || (lampiranAsli && baru.id === lampiranAsli.id)) && typeof pesan.fetch === 'function') {
+                        baru = ambilLampiran(await pesan.fetch().catch(() => null)) || baru;
+                    }
+                    if (baru && baru.url) lampiranAsli = baru;
+                    else if (baru) lampiranAsli = baru;
                 }
             }
         } catch (e) {
