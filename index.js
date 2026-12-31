@@ -279,14 +279,14 @@ async function tanganiPesan(message) {
     const intent = rute.intent;
     console.log('🧭 Rute:', intent, '(' + rute.sumber + ')', JSON.stringify(rute.params), '-', actualMessage.slice(0, 80));
 
-    // HuezaAI dev (31 Des 2026): countdown fleksibel, GIF animasi lokal.
+    // HuezaAI dev (31 Des 2026): countdown fleksibel, video MP4 lokal.
     // Target menyesuaikan permintaan: durasi ("10 menit"), tahun baru
     // ("2028"), atau tanggal/jam ("besok jam 7"). Tanpa argumen = tahun
     // baru berikutnya.
     if (intent === 'COUNTDOWN') {
         const pilihan = countdown.parseCountdown(actualMessage);
         if (!pilihan.valid) return message.reply(pilihan.pesan);
-        // GIF berdetak tiap detik menemani embed statis; lampiran GIF
+        // Video berdetak tiap detik menemani embed statis; lampiran
         // diganti tiap ~60 detik, embed tidak diedit per detik
         // (edit berkala merusak gambar di klien Discord).
         const live = countdown.bisaLive();
@@ -294,21 +294,21 @@ async function tanganiPesan(message) {
         const opsiEmbed = { live };
         try {
             if (live) {
-                // GIF per-detik: render untuk batas detik WIB beberapa
+                // Video per-detik: render untuk batas detik WIB beberapa
                 // detik ke depan, kirim tepat di batas itu supaya angka
-                // GIF dan embed selaras sejak detik pertama.
+                // video dan embed selaras sejak detik pertama.
                 const perkiraanRender = 1500 + Math.min(65, Math.ceil(sisaAwal / 1000) + 2) * 55;
                 const mulaiPada = countdown.batasDetikBerikut(Date.now() + perkiraanRender);
-                const hasil = await countdown.buatGifLive(mulaiPada, pilihan);
+                const hasil = await countdown.buatVideoLive(mulaiPada, pilihan);
                 const tunggu = mulaiPada - Date.now();
                 if (tunggu > 0) await new Promise(r => setTimeout(r, tunggu));
-                const lampiran = new AttachmentBuilder(hasil.gif, { name: pilihan.namaFile });
+                const lampiran = new AttachmentBuilder(hasil.video, { name: pilihan.namaFile });
                 const terkirim = await message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan, opsiEmbed)], files: [lampiran] });
                 countdown.mulaiCountdownLive(terkirim, EmbedBuilder, pilihan, { AttachmentBuilder, gifMulaiPada: hasil.mulaiPada, gifBerakhirPada: hasil.berakhirPada });
                 return terkirim;
             }
-            const gif = await countdown.buatGifCountdown(Date.now(), pilihan);
-            const lampiran = new AttachmentBuilder(gif, { name: pilihan.namaFile });
+            const video = await countdown.buatVideoCountdown(Date.now(), pilihan);
+            const lampiran = new AttachmentBuilder(video, { name: pilihan.namaFile });
             return await message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan, opsiEmbed)], files: [lampiran] });
         } catch (e) {
             console.log('Gagal countdown:', e.message);

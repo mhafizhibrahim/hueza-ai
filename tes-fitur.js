@@ -31,9 +31,9 @@ const videoLirik = require('./video.js');
     await tes('Countdown tanggal eksplisit', async () => { const r = countdown.parseCountdown('countdown 17 Agustus 2027 jam 19.00', KINI); return r.valid && r.target === countdown.targetWib(2027, 7, 17, 19, 0); });
     await tes('Countdown input aneh ditolak dengan bantuan', async () => ['countdown ngawur', 'countdown 2026', 'countdown 2101', 'countdown 0 menit', 'countdown 32 Januari 2027', 'countdown besok jam 25'].every(t => { const r = countdown.parseCountdown(t, KINI); return !r.valid && r.pesan.length > 10; }));
     await tes('Countdown puasa/Ramadan 1448 H', async () => { const r = countdown.parseCountdown('countdown puasa', KINI); const r2 = countdown.parseCountdown('countdown ramadan', KINI); return r.valid && r.jenis === 'ramadan' && r.tahunHijriah === 1448 && r.target === countdown.targetWib(2027, 1, 8) && r2.target === r.target && /sidang isbat/.test(r.catatan); });
-    await tes('Countdown GIF durasi 10 menit', async () => { const r = countdown.parseCountdown('countdown 10 menit', Date.now()); const g = await countdown.buatGifCountdown(Date.now(), r); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 10000 && g.length < 400000; });
-    await tes('Countdown GIF 2028', async () => { const g = await countdown.buatGifCountdown(Date.now(), 2028); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 10000 && g.length < 400000; });
-    await tes('Countdown LIVE: batas penggantian GIF 1 jam / target dekat', async () => {
+    await tes('Countdown video MP4 durasi 10 menit', async () => { const r = countdown.parseCountdown('countdown 10 menit', Date.now()); const g = await countdown.buatVideoCountdown(Date.now(), r); return g.includes('ftyp') && g.length > 5000 && g.length < 400000 && r.namaFile.endsWith('.mp4'); });
+    await tes('Countdown video MP4 2028', async () => { const g = await countdown.buatVideoCountdown(Date.now(), 2028); return g.includes('ftyp') && g.length > 5000 && g.length < 400000; });
+    await tes('Countdown LIVE: batas penggantian video 1 jam / target dekat', async () => {
         const mulai = Date.now();
         return countdown.batasLiveMs(mulai, mulai + 30 * 60000) === mulai + 30 * 60000
             && countdown.batasLiveMs(mulai, mulai + 3 * 86400000) === mulai + 3600000
@@ -46,7 +46,7 @@ const videoLirik = require('./video.js');
             .every(t => { const r = countdown.parseCountdown(t); return r.valid && !r.tanpaBatas; });
         return ya && tidak && countdown.MAKS_LIVE === 5;
     });
-    await tes('Countdown LIVE tanpa batas: GIF diganti terus, tidak berhenti di sejam', async () => {
+    await tes('Countdown LIVE tanpa batas: video diganti terus, tidak berhenti di sejam', async () => {
         const { EmbedBuilder } = require('discord.js');
         const pilihan = countdown.parseCountdown('countdown 2 hari tanpa batas', Date.now());
         const editan = [];
@@ -58,7 +58,7 @@ const videoLirik = require('./video.js');
             segmenMs: 300,
             gifMulaiPada: Date.now(), gifBerakhirPada: Date.now() + 65000,
             buatLampiran: (buf, nama) => ({ buf, nama }),
-            renderGif: async (mulaiPada) => ({ gif: Buffer.from('GIF89a-baru'), mulaiPada, berakhirPada: mulaiPada + 65000 }),
+            renderGif: async (mulaiPada) => ({ video: Buffer.from('MP4-baru'), mulaiPada, berakhirPada: mulaiPada + 65000 }),
         });
         if (!entri) return false;
         await new Promise(r => setTimeout(r, 1000));
@@ -73,7 +73,7 @@ const videoLirik = require('./video.js');
         const { EmbedBuilder } = require('discord.js');
         const pilihan = countdown.parseCountdown('countdown 9 menit', Date.now());
         const e = countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan, { live: true }).toJSON();
-        return !e.fields && !e.image && /<t:\d+:R>/.test(e.description) && /GIF-nya berdetak/.test(e.description);
+        return !e.fields && !e.image && /<t:\d+:R>/.test(e.description) && /Videonya berdetak/.test(e.description);
     });
     await tes('Countdown LIVE: tanpa edit embed, perayaan pesan terpisah', async () => {
         const { EmbedBuilder } = require('discord.js');
@@ -89,7 +89,7 @@ const videoLirik = require('./video.js');
         });
         if (!entri) return false;
         await new Promise(r => setTimeout(r, 3200));
-        // Segmen GIF menutup target: pesan countdown TIDAK diedit sama
+        // Segmen video menutup target: pesan countdown TIDAK diedit sama
         // sekali (lampiran final tetap hidup), perayaan terpisah.
         return editan.length === 0
             && terkirim.length === 1 && /Waktunya tiba/.test(terkirim[0])
@@ -116,25 +116,24 @@ const videoLirik = require('./video.js');
             && terkirim.length === 0
             && countdown.jumlahLive() === 0;
     });
-    await tes('Countdown GIF LIVE per-detik, non-loop, frame akhir 00:00', async () => {
+    await tes('Countdown video LIVE per-detik, frame akhir 00:00', async () => {
         const pilihan = countdown.parseCountdown('countdown 9 menit', Date.now());
         const mulaiPada = countdown.batasDetikBerikut(Date.now() + 4000);
-        const hasil = await countdown.buatGifLive(mulaiPada, pilihan);
+        const hasil = await countdown.buatVideoLive(mulaiPada, pilihan);
         const detikFrame = [0, 1, 2, 30, 64].map(f => countdown.sisaWaktu(mulaiPada + f * 1000, pilihan.target));
-        // Segmen final pendek: frame terakhir sisa <= 0 (00:00), GIF
-        // tidak di-loop sehingga membeku di sana sesudah selesai.
+        // Segmen final pendek: frame terakhir sisa <= 0 (00:00)
+        // ditahan, video berakhir membeku di sana sesudah selesai.
         const pendek = countdown.parseCountdown('countdown 10 detik', Date.now());
         const mulaiPendek = countdown.batasDetikBerikut(Date.now() + 1000);
-        const hasilPendek = await countdown.buatGifLive(mulaiPendek, pendek);
+        const hasilPendek = await countdown.buatVideoLive(mulaiPendek, pendek);
         const sisaFrameTerakhir = countdown.sisaWaktu(mulaiPendek + (hasilPendek.frame - 1) * 1000, pendek.target);
-        return hasil.gif.subarray(0, 6).toString() === 'GIF89a'
+        return hasil.video.includes('ftyp') && hasilPendek.video.includes('ftyp')
             && hasil.mulaiPada % 1000 === 0 && hasil.frame === 65
             && hasil.berakhirPada === mulaiPada + 65000
             && detikFrame[0].menit === 8 && detikFrame[4].totalMs === detikFrame[0].totalMs - 64000
-            && !hasil.gif.includes('NETSCAPE') && !hasilPendek.gif.includes('NETSCAPE')
             && sisaFrameTerakhir.totalMs === 0;
     });
-    await tes('Countdown LIVE: ganti lampiran GIF hanya sentuh file', async () => {
+    await tes('Countdown LIVE: ganti lampiran video hanya sentuh file', async () => {
         const { EmbedBuilder } = require('discord.js');
         const pilihan = countdown.parseCountdown('countdown 9 menit', Date.now());
         const editan = [];
@@ -147,7 +146,7 @@ const videoLirik = require('./video.js');
             segmenMs: 300,
             gifMulaiPada: Date.now(), gifBerakhirPada: Date.now() + 65000,
             buatLampiran: (buf, nama) => ({ buf, nama }),
-            renderGif: async (mulaiPada) => { renderDipanggil++; return { gif: Buffer.from('GIF89a-baru'), mulaiPada, berakhirPada: mulaiPada + 65000 }; },
+            renderGif: async (mulaiPada) => { renderDipanggil++; return { video: Buffer.from('MP4-baru'), mulaiPada, berakhirPada: mulaiPada + 65000 }; },
         });
         if (!entri) return false;
         await new Promise(r => setTimeout(r, 1000));
@@ -155,7 +154,7 @@ const videoLirik = require('./video.js');
         // Penggantian lampiran: edit HANYA files + attachments kosong,
         // embed tidak disebut sama sekali.
         return renderDipanggil >= 1 && editan.length >= 1
-            && editan.every(e => e.files && e.files[0].buf.toString() === 'GIF89a-baru'
+            && editan.every(e => e.files && e.files[0].buf.toString() === 'MP4-baru'
                 && Array.isArray(e.attachments) && e.attachments.length === 0
                 && !('embeds' in e))
             && countdown.jumlahLive() === 0;
