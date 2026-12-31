@@ -1,0 +1,213 @@
+// Router maksud HuezaAI (31 Des 2026) — HuezaAI dev.
+// Keluhan Hapis: "masih banyak yang ga sesuai perintah dan malah
+// nyantol kata kunci". Arsitektur baru:
+//   1. Jalur cepat: HANYA perintah sangat eksplisit (pola perintah/
+//      pertanyaan yang jelas bentuknya) langsung dirutekan, tanpa AI.
+//   2. Ambigu / sinyal lemah / konflik sinyal / negasi: maksud dibaca
+//      AI klasifikasi ringan SEBELUM fitur apa pun jalan.
+//   3. Tanpa sinyal fitur sama sekali: ngobrol biasa, tanpa AI
+//      klasifikasi (hemat kuota) dan tanpa prompt mantra.
+// Kata kunci lama hanya jadi sinyal "mungkin fitur" + cadangan bila
+// klasifikasi gagal — bukan lagi penentu.
+const { deteksiPermintaanLagu } = require('./spotify.js');
+const { deteksiPermintaanProfil } = require('./maksud.js');
+const { deteksiPermintaanGempa, deteksiPermintaanCuaca, deteksiPeringatanDini } = require('./bmkg.js');
+
+const INTENT = [
+    'LAGU', 'CUACA', 'GEMPA', 'PERINGATAN', 'COUNTDOWN', 'PROFIL',
+    'INFO_SERVER', 'LEVEL', 'LEADERBOARD', 'KUIS', 'KLASEMEN_BOLA',
+    'KLASEMEN_F1', 'KURS', 'JADWAL_BOLA', 'DAFTAR_ADMIN', 'DAFTAR_MEMBER',
+    'OWNER_SERVER', 'NAMA_BOT', 'DAFTAR_SERVER', 'PERCANTIK', 'PURGE',
+    'ANTI_SPAM', 'STIKER', 'SETUP', 'AKSI_SERVER', 'GAMBAR', 'BERITA',
+    'NGOBROL',
+];
+
+// Negasi / pertanyaan tentang fitur / omongan lewat: jangan pernah
+// jalur cepat, biar AI yang membaca maksudnya.
+const NEGASI = /\b(jangan|nggak usah|gak usah|gausah|tidak usah|batal|stop|cancel|jgn)\b/i;
+const TENTANG_FITUR = /\b(gimana cara|bagaimana cara|cara pakai|apa itu|kenapa|kok bisa|bisa nggak|bisa ga|fitur apa|lu bisa apa|kamu bisa apa|bisa apa aja)\b/i;
+
+function sinyalFitur(t) {
+    const s = [];
+    const cek = (nama, re) => { if (re.test(t)) s.push(nama); };
+    cek('LAGU', /\b(lagu|song|musik|spotify|preview)\b/i);
+    cek('CUACA', /\b(cuaca|hujan|panas|mendung|prakiraan)\b/i);
+    cek('GEMPA', /\bgempa\b/i);
+    cek('PERINGATAN', /\b(peringatan dini|cuaca ekstrem|nowcast)\b/i);
+    cek('COUNTDOWN', /\b(countdown|hitung mundur|tahun baru|ramadan|puasa)\b/i);
+    cek('PROFIL', /\b(profil|profile)\b/i);
+    cek('LEVEL', /\b(level|xp)\b/i);
+    cek('LEADERBOARD', /\b(leaderboard|peringkat member|papan peringkat)\b/i);
+    cek('KUIS', /\b(kuis|tebak-tebakan)\b/i);
+    cek('KLASEMEN', /\b(klasemen|peringkat|posisi tim|tabel liga|f1|formula)\b/i);
+    cek('KURS', /\b(kurs|dollar|dolar|usd|mata uang|rupiah)\b/i);
+    cek('JADWAL_BOLA', /\b(jadwal|pertandingan|skor)\b.*\b(bola|liga|premier|mu|arsenal|liverpool|chelsea|city)\b|\b(bola|liga inggris)\b.*\b(jadwal|main|pertandingan)\b/i);
+    cek('PERCANTIK', /\b(percantik|perindah|makeover|restyle|cantikkan)\b/i);
+    cek('PURGE', /\b(purge|bersihkan|hapus)\b.*\b\d+\b|\b\d+\b.*\b(pesan|chat)\b/i);
+    cek('ANTI_SPAM', /anti.?spam/i);
+    cek('STIKER', /\b(stiker|sticker)\b/i);
+    cek('SETUP', /\b(setup|bangun|sesuaikan|rapikan|restyle)\b.*\bserver\b|\bserver\b.*\b(setup|sesuaikan)\b/i);
+    cek('AKSI_SERVER', /\b(channel|kategori|role|kick|ban|timeout|mute|nickname|emoji|voice|vc|purge|slowmode|kunci|umumkan|pengumuman|broadcast)\b/i);
+    cek('GAMBAR', /\b(gambar|lukis|foto|logo|video|background)\b/i);
+    cek('BERITA', /\b(berita|terbaru|terkini|viral|fakta terbaru|cari tahu|cari tau|harga emas|harga bitcoin)\b/i);
+    cek('ADMIN_MEMBER', /\b(admin|member|anggota|owner|pemilik)\b/i);
+    return s;
+}
+
+// Jalur cepat: pola yang bentuknya perintah/pertanyaan eksplisit.
+// Mengembalikan { intent, params, sumber:'cepat' } atau null.
+function ruteCepat(teks, konteks = {}) {
+    const t = String(teks || '').trim();
+    if (!t) return { intent: 'NGOBROL', params: {}, sumber: 'cepat' };
+    if (TENTANG_FITUR.test(t)) return { intent: 'NGOBROL', params: {}, sumber: 'cepat' };
+    if (NEGASI.test(t)) return sinyalFitur(t).length <= 1 ? { intent: 'NGOBROL', params: {}, sumber: 'cepat' } : null;
+    const ids = konteks.idsDisebut || [];
+
+    // Konfirmasi destruktif & perintah destruktif eksplisit: biarkan
+    // handler khususnya (sudah multi-kata + konfirmasi), tandai AKSI.
+    if (/^(saya|aku|gw|gue) konfirmasi$/i.test(t)) return { intent: 'AKSI_SERVER', params: {}, sumber: 'cepat' };
+
+    let m;
+    if (/^(countdown|hitung mundur)\b/i.test(t) || /^tahun baru\b/i.test(t) || /\bcountdown\b/i.test(t) && t.length < 60)
+        return { intent: 'COUNTDOWN', params: {}, sumber: 'cepat' };
+
+    const kueriLagu = deteksiPermintaanLagu(t);
+    if (kueriLagu && !/^(ini|itu|yang|nya)\b/i.test(kueriLagu)) return { intent: 'LAGU', params: { kueri: kueriLagu }, sumber: 'cepat' };
+
+    if (/^(info\s+)?gempa\b/i.test(t) || /\bgempa\b.*\b(tadi|terbaru|terkini|hari ini|di|mana|berapa|kapan)\b/i.test(t) || /\b(info|kabar|ada)\b.*\bgempa\b/i.test(t)) {
+        const g = deteksiPermintaanGempa(t);
+        if (g) return { intent: 'GEMPA', params: { lokasi: g.lokasi }, sumber: 'cepat' };
+    }
+    if (deteksiPeringatanDini(t) && /^(peringatan dini|waspada cuaca|cuaca ekstrem|info peringatan)/i.test(t))
+        return { intent: 'PERINGATAN', params: {}, sumber: 'cepat' };
+    if (!/\b(kemarin|dulu|tadi malam)\b/i.test(t) && (/^(info\s+)?cuaca\b/i.test(t) || /\bcuaca\b.*\b(di|hari ini|besok|sekarang|gimana|bagaimana)\b/i.test(t) || /^(hujan|panas|mendung)\s+(nggak|ga|tidak|kah)\b/i.test(t) || /\bprakiraan cuaca\b/i.test(t))) {
+        const c = deteksiPermintaanCuaca(t);
+        if (c) return { intent: 'CUACA', params: { kota: c.kota }, sumber: 'cepat' };
+    }
+
+    if (/^(profilku|profil saya|profil aku|profileku)\b/i.test(t)) return { intent: 'PROFIL', params: { sendiri: true }, sumber: 'cepat' };
+    const profil = deteksiPermintaanProfil(t, ids);
+    if (profil && /^(profil|profile|siapa|info)\b/i.test(t)) return { intent: 'PROFIL', params: profil, sumber: 'cepat' };
+    if (/^(info|profil) server\b/i.test(t)) return { intent: 'INFO_SERVER', params: {}, sumber: 'cepat' };
+
+    if (/^(levelku|level ku|xpku)\b/i.test(t) || /\b(berapa level|level berapa|levelku berapa)\b/i.test(t))
+        return { intent: 'LEVEL', params: {}, sumber: 'cepat' };
+    if (/^(leaderboard|papan peringkat|peringkat member)\b/i.test(t) || /\b(leaderboard|papan peringkat)\b.*\b(siapa|mana|dong|lihat|tampilkan)\b/i.test(t))
+        return { intent: 'LEADERBOARD', params: {}, sumber: 'cepat' };
+    if (/^kuis\b/i.test(t) || /\b(minta|main|buat|bikin|kasih)\b.*\bkuis\b/i.test(t))
+        return { intent: 'KUIS', params: {}, sumber: 'cepat' };
+
+    if (/\bklasemen\b/i.test(t) && /\b(f1|formula)\b/i.test(t)) return { intent: 'KLASEMEN_F1', params: {}, sumber: 'cepat' };
+    m = t.match(/\bklasemen\b.*\b(inggris|spanyol|italia|jerman|prancis|indonesia)\b/i)
+        || t.match(/\b(inggris|spanyol|italia|jerman|prancis|indonesia)\b.*\bklasemen\b/i);
+    if (m) return { intent: 'KLASEMEN_BOLA', params: { liga: m[1].toLowerCase() }, sumber: 'cepat' };
+    if (/^(kurs|harga dollar|harga dolar)\b/i.test(t) || /\b(kurs|dollar|dolar)\b.*\b(berapa|sekarang|hari ini)\b/i.test(t) || /\bberapa\b.*\b(kurs|dollar|dolar)\b/i.test(t))
+        return { intent: 'KURS', params: {}, sumber: 'cepat' };
+    if (/\b(jadwal|hasil)\b.*\b(bola|liga|pertandingan)\b/i.test(t) || /\bpertandingan\b.*\b(hari ini|besok|nanti)\b/i.test(t))
+        return { intent: 'JADWAL_BOLA', params: {}, sumber: 'cepat' };
+
+    if (/\b(siapa|daftar|list|sebut)\b.*\badmin/i.test(t) || /\badmin\b.*\b(siapa|aja|nya)\b/i.test(t))
+        return { intent: 'DAFTAR_ADMIN', params: {}, sumber: 'cepat' };
+    if (/\b(sebut\w*|daftar|list|siapa)\b.*\b(member|anggota)/i.test(t) || /\bsemua (member|anggota)/i.test(t))
+        return { intent: 'DAFTAR_MEMBER', params: {}, sumber: 'cepat' };
+    if (/\b(siapa owner|owner server ini siapa|siapa pemilik server|pemilik server ini siapa)\b/i.test(t))
+        return { intent: 'OWNER_SERVER', params: {}, sumber: 'cepat' };
+    if (/\b(nama (kamu|lu|lo|mu)|namalu|namamu|siapa nama)\b/i.test(t) && t.length < 40)
+        return { intent: 'NAMA_BOT', params: {}, sumber: 'cepat' };
+    if (/\b(server mana|masuk server|daftar server|list server|server apa saja)\b/i.test(t))
+        return { intent: 'DAFTAR_SERVER', params: {}, sumber: 'cepat' };
+
+    if (/^(percantik|perindah|makeover|restyle|cantikkan)\b/i.test(t) || /\b(percantik|perindah)\b.*\b(channel|server)\b/i.test(t))
+        return { intent: 'PERCANTIK', params: {}, sumber: 'cepat' };
+    if (/^(purge|bersihkan|hapus)\s+\d+\s*(pesan|chat)?$/i.test(t))
+        return { intent: 'PURGE', params: {}, sumber: 'cepat' };
+    if (/^anti.?spam\b/i.test(t) || /\banti.?spam\b.*\b(on|off|aktif|mati|nyala|nonaktif)\b/i.test(t))
+        return { intent: 'ANTI_SPAM', params: {}, sumber: 'cepat' };
+    if (konteks.adaLampiran && /\b(stiker|sticker)\b/i.test(t) && /\b(buat|bikin|jadikan|jadi)\b/i.test(t))
+        return { intent: 'STIKER', params: {}, sumber: 'cepat' };
+
+    if (/\b(setup|bangun|sesuaikan|rapikan)\b.*\bserver\b/i.test(t) && /\b(tolong|setup|bangun|sesuaikan|rapikan|buatkan|bikinkan)\b/i.test(t))
+        return { intent: 'SETUP', params: {}, sumber: 'cepat' };
+
+    if (/https?:\/\//i.test(t) && /\b(ss|screenshot|pantau|monitor|klik|foto web)\b/i.test(t))
+        return { intent: 'AKSI_SERVER', params: {}, sumber: 'cepat' };
+    if (/\b(buat|bikin|buatkan|bikinkan|gambar|lukis)\b.*\b(gambar|logo|ilustrasi|wallpaper)\b/i.test(t) || /^buatkan logo\b/i.test(t))
+        return { intent: 'GAMBAR', params: {}, sumber: 'cepat' };
+    if (/^(ingatkan|pengingat|alarm)\b/i.test(t))
+        return { intent: 'AKSI_SERVER', params: {}, sumber: 'cepat' };
+
+    // Berita eksplisit tanpa sinyal fitur lain.
+    const sinyal = sinyalFitur(t);
+    if (sinyal.length === 1 && sinyal[0] === 'BERITA')
+        return { intent: 'BERITA', params: {}, sumber: 'cepat' };
+    // Tanpa sinyal fitur: ngobrol, hemat kuota.
+    if (sinyal.length === 0)
+        return { intent: 'NGOBROL', params: {}, sumber: 'cepat' };
+    return null; // ambigu -> klasifikasi AI
+}
+
+// Prompt klasifikasi ringkas. Output JSON satu baris.
+function promptKlasifikasi(teks, konteks = {}) {
+    return `Klasifikasikan maksud pesan Discord ke HuezaAI. Balas HANYA JSON satu baris: {"intent":"...","kueri":"","kota":"","liga":"","yakin":0.0}
+Intent: LAGU (minta dicarikan/ditampilkan lagu), CUACA (tanya cuaca/prakiraan kota), GEMPA (tanya info gempa), PERINGATAN (peringatan dini cuaca), COUNTDOWN (hitung mundur ke waktu/tanggal/tahun baru/puasa), PROFIL (minta kartu profil orang/pengirim), INFO_SERVER, LEVEL (tanya level/XP), LEADERBOARD, KUIS, KLASEMEN_BOLA, KLASEMEN_F1, KURS, JADWAL_BOLA, DAFTAR_ADMIN, DAFTAR_MEMBER, OWNER_SERVER (tanya siapa owner server), NAMA_BOT, DAFTAR_SERVER, PERCANTIK (rename channel jadi gaya modern), PURGE (hapus N pesan), ANTI_SPAM, STIKER, SETUP (setup/sesuaikan struktur server), AKSI_SERVER (perintah manajemen server lain: buat/hapus/rename channel/role, kick/ban/timeout, kirim pesan, emoji, voice, profil bot, pengingat, file, video, suara, pantau web, screenshot), GAMBAR (minta dibuatkan gambar/logo), BERITA (tanya berita/fakta terkini), NGOBROL (obrolan biasa, curhat, bercanda, pertanyaan umum, omongan lewat yang menyebut kata fitur tapi bukan perintah, negasi/batal).
+Aturan: menyebut kata fitur saja BUKAN perintah ("lagu ini enak", "cuaca kemarin jelek", "dollar naik terus" = NGOBROL). "jangan/batal ..." = NGOBROL kecuali jelas perintah lain. Isi kueri untuk LAGU (judul+artis), kota untuk CUACA/GEMPA, liga untuk KLASEMEN_BOLA (inggris/spanyol/italia/jerman/prancis/indonesia).${konteks.adaLampiran ? ' Pesan ini ada lampiran gambar/file.' : ''}${konteks.adaMention ? ' Pesan ini me-mention orang.' : ''}
+Pesan: "${String(teks || '').replace(/"/g, "'").slice(0, 300)}"`;
+}
+
+function parseKlasifikasi(teksAI) {
+    const s = String(teksAI || '');
+    const m = s.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    try {
+        const j = JSON.parse(m[0]);
+        const intent = String(j.intent || '').toUpperCase().trim();
+        if (!INTENT.includes(intent)) return null;
+        const params = {};
+        if (j.kueri) params.kueri = String(j.kueri).slice(0, 120);
+        if (j.kota) params.kota = String(j.kota).toLowerCase().slice(0, 60);
+        if (j.liga) params.liga = String(j.liga).toLowerCase().slice(0, 30);
+        const yakin = Number(j.yakin);
+        return { intent, params, yakin: Number.isFinite(yakin) ? yakin : 0.5, sumber: 'ai' };
+    } catch (_) { return null; }
+}
+
+// Cache hasil klasifikasi pesan identik: hemat kuota + konsisten.
+const cache = new Map();
+const CACHE_MAKS = 200, CACHE_TTL = 10 * 60 * 1000;
+function kunciCache(teks, konteks = {}) {
+    return String(teks || '').toLowerCase().trim() + '|' + (konteks.adaLampiran ? 'L' : '') + (konteks.adaMention ? 'M' : '');
+}
+
+// tanyaAI: async (prompt) => teks jawaban model ringan.
+// Cadangan bila AI gagal: rute kata kunci lama yang paling spesifik,
+// atau NGOBROL (jangan pernah menembak fitur destruktif dari cadangan).
+async function tentukanRute(teks, konteks, tanyaAI) {
+    const cepat = ruteCepat(teks, konteks);
+    if (cepat) return cepat;
+    const kunci = kunciCache(teks, konteks);
+    const tersimpan = cache.get(kunci);
+    if (tersimpan && Date.now() - tersimpan.waktu < CACHE_TTL) return { ...tersimpan.rute, sumber: 'cache' };
+    try {
+        const jawaban = await Promise.race([
+            tanyaAI(promptKlasifikasi(teks, konteks)),
+            new Promise((_, tolak) => setTimeout(() => tolak(new Error('timeout klasifikasi')), konteks.timeoutMs || 4000)),
+        ]);
+        const rute = parseKlasifikasi(jawaban);
+        if (rute) {
+            // Yakin rendah untuk fitur ber-efek: turunkan ke ngobrol,
+            // kecuali intent informasional yang aman.
+            const aman = ['CUACA', 'GEMPA', 'PERINGATAN', 'LAGU', 'COUNTDOWN', 'BERITA', 'NGOBROL', 'NAMA_BOT'];
+            if (rute.yakin < 0.45 && !aman.includes(rute.intent)) rute.intent = 'NGOBROL';
+            if (cache.size >= CACHE_MAKS) cache.delete(cache.keys().next().value);
+            cache.set(kunci, { rute, waktu: Date.now() });
+            return rute;
+        }
+    } catch (e) { console.log('Klasifikasi maksud gagal, pakai cadangan:', e.message); }
+    // Cadangan: sinyal tunggal yang informasional saja.
+    const sinyal = sinyalFitur(String(teks || ''));
+    const peta = { BERITA: 'BERITA' }; // ambigu + AI gagal = ngobrol, jangan tebak fitur
+    if (sinyal.length === 1 && peta[sinyal[0]]) return { intent: peta[sinyal[0]], params: {}, sumber: 'cadangan' };
+    return { intent: 'NGOBROL', params: {}, sumber: 'cadangan' };
+}
+
+module.exports = { INTENT, sinyalFitur, ruteCepat, promptKlasifikasi, parseKlasifikasi, tentukanRute };

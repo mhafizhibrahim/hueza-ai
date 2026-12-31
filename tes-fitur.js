@@ -5,6 +5,7 @@ const countdown = require('./countdown.js');
 const { namaModernChannel } = require('./percantik.js');
 const { deteksiPermintaanLagu } = require('./spotify.js');
 const { deteksiPermintaanProfil } = require('./maksud.js');
+const router = require('./router.js');
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 (async () => {
     const hasil = [];
@@ -114,6 +115,45 @@ const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPe
             && g.image.url.endsWith('20261231091657.mmi.jpg')
             && g.description.includes('Tidak ada catatan')
             && p.fields.length === 1 && p.fields[0].value.includes('Detail di BMKG');
+    });
+
+    await tes('Router jalur cepat: kasus audit.log benar tanpa AI', async () => {
+        const kasus = [
+            ['info gempa tadi pagi di ponorogo', 'GEMPA'], ['search Dahlia - Sadewok', 'LAGU'],
+            ['percantik nama nama channel disini', 'PERCANTIK'], ['lu bisa apa aja woi', 'NGOBROL'],
+            ['siapa aja admin nya', 'DAFTAR_ADMIN'], ['sebutin semua membernya sekaligus bot', 'DAFTAR_MEMBER'],
+            ['owner server ini siapa?', 'OWNER_SERVER'], ['pembuat?', 'NGOBROL'],
+            ['countdown untuk puasa 2027', 'COUNTDOWN'], ['info cuaca hari in', 'CUACA'],
+            ['search lagu ambyat didi kempot', 'LAGU'], ['profilku', 'PROFIL'],
+            ['halo apa kabar', 'NGOBROL'], ['berapa kurs dollar sekarang', 'KURS'],
+            ['klasemen liga inggris', 'KLASEMEN_BOLA'], ['purge 10', 'PURGE'],
+            ['anti spam on', 'ANTI_SPAM'], ['setup server ini tema gaming', 'SETUP'],
+            ['berita indonesia hari ini', 'BERITA'], ['levelku berapa', 'LEVEL'],
+            ['main kuis yuk', 'KUIS'], ['jangan percantik channelnya', 'NGOBROL'],
+            ['buatkan logo KEREN TEMA CYBERPUNK', 'GAMBAR'], ['nama kamu siapa', 'NAMA_BOT'],
+            ['ss https://example.com', 'AKSI_SERVER'],
+        ];
+        return kasus.every(([teks, mau]) => (router.ruteCepat(teks, {}) || {}).intent === mau);
+    });
+    await tes('Router ambigu: kata nyantol tidak menembak fitur, AI yang membaca', async () => {
+        // Tanpa AI (gagal): cadangan aman = NGOBROL, bukan fitur salah.
+        const gagal = async () => { throw new Error('kuota habis'); };
+        const a = await router.tentukanRute('lagu ini enak banget', {}, gagal);
+        const b = await router.tentukanRute('cuaca kemarin jelek banget ya', {}, gagal);
+        const c = await router.tentukanRute('klasemen', {}, gagal);
+        // Dengan AI: intent + parameter terstruktur dipakai.
+        let panggilan = 0;
+        const aiPalsu = async () => { panggilan++; return '{"intent":"KLASEMEN_BOLA","liga":"spanyol","yakin":0.9}'; };
+        const d = await router.tentukanRute('klasemen dong', {}, aiPalsu);
+        const e = await router.tentukanRute('klasemen dong', {}, aiPalsu); // cache
+        return a.intent === 'NGOBROL' && b.intent === 'NGOBROL' && c.intent === 'NGOBROL'
+            && d.intent === 'KLASEMEN_BOLA' && d.params.liga === 'spanyol'
+            && e.sumber === 'cache' && panggilan === 1;
+    });
+    await tes('Router: yakin rendah fitur ber-efek turun ke ngobrol', async () => {
+        const aiRagu = async () => '{"intent":"PURGE","yakin":0.2}';
+        const r = await router.tentukanRute('bersihkan dong', {}, aiRagu);
+        return r.intent === 'NGOBROL';
     });
     console.log(hasil.join('\n'));
 })();

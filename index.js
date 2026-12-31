@@ -24,6 +24,7 @@ const { screenshotWeb } = require('./browser-web.js');
 const { buatPanelWeb } = require('./panel-web.js');
 const countdown = require('./countdown.js');
 const { deteksiPermintaanProfil } = require('./maksud.js');
+const { tentukanRute, ruteCepat } = require('./router.js');
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
@@ -140,7 +141,7 @@ async function tanganiPesan(message) {
         const naik = komunitas.tambahXP(message.guild.id, message.author.id, message.author.username);
         if (naik) { const embed = new EmbedBuilder().setTitle('🎉 Naik Level!').setDescription(`<@${message.author.id}> sekarang **Level ${naik}**! Terus aktif ya.`).setThumbnail(message.author.displayAvatarURL()).setColor(0xfee75c).setTimestamp(); message.channel.send({ embeds: [embed] }).catch(() => {}); }
     }
-    if (message.guild && /(levelku|level ku|xpku|berapa level|level berapa)/i.test(message.content) && message.content.length < 60) {
+    if (message.guild && message.content.length < 60 && (ruteCepat(message.content.replace(/^-ai\s+/i, ''), {}) || {}).intent === 'LEVEL') {
         const fs = require('fs');
         let data = {}; try { data = JSON.parse(fs.readFileSync(__dirname + '/xp.json', 'utf8')); } catch (_) {}
         const saya = data[message.guild.id + ':' + message.author.id] || { xp: 0 };
@@ -148,11 +149,11 @@ async function tanganiPesan(message) {
         const embed = new EmbedBuilder().setTitle('⭐ Level Kamu').setDescription(`<@${message.author.id}> — **Level ${level}** (${saya.xp} XP)`).setThumbnail(message.author.displayAvatarURL()).setColor(0xfee75c).setTimestamp();
         return message.reply({ embeds: [embed] });
     }
-    if (message.guild && /(leaderboard|peringkat member|papan peringkat)/i.test(message.content) && message.content.length < 60) {
+    if (message.guild && message.content.length < 60 && (ruteCepat(message.content.replace(/^-ai\s+/i, ''), {}) || {}).intent === 'LEADERBOARD') {
         const papan = komunitas.leaderboard(message.guild.id);
         if (!papan) return message.reply('Belum ada data XP. Ngobrol dulu yuk!'); const embed = new EmbedBuilder().setTitle('🏆 Leaderboard Member Aktif').setDescription(papan).setColor(0xfee75c).setFooter({ text: 'XP didapat dari aktif ngobrol di server' }).setTimestamp(); return message.reply({ embeds: [embed] });
     }
-    if (/(^|\s)kuis(\s|$)/i.test(message.content) && message.content.length < 40 && (message.content.startsWith('-ai') || message.reference)) {
+    if (message.content.length < 40 && (message.content.startsWith('-ai') || message.reference) && (ruteCepat(message.content.replace(/^-ai\s+/i, ''), {}) || {}).intent === 'KUIS') {
         try {
             const resp = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: 'Buat 1 soal kuis pengetahuan umum seru dalam bahasa Indonesia dengan 4 pilihan A B C D. Format: soal, pilihan, lalu baris terakhir persis "JAWABAN: X".', config: { maxOutputTokens: 400 } });
             const teks = resp.text || '';
@@ -208,10 +209,28 @@ async function tanganiPesan(message) {
     aiCooldowns.set(userId, Date.now() + 2500); 
     await message.channel.sendTyping();
 
+    // HuezaAI dev (31 Des 2026): router maksud. Perintah eksplisit jalur
+    // cepat tanpa AI; ambigu dibaca AI klasifikasi ringan dulu; tanpa
+    // sinyal fitur = ngobrol. Semua handler di bawah digerbangi intent
+    // ini, jadi kata kunci nyantol tidak lagi menembak fitur salah.
+    const rute = adaPesanSuara
+        ? { intent: 'AKSI_SERVER', params: {}, sumber: 'suara' }
+        : await tentukanRute(actualMessage, {
+            idsDisebut: [...message.mentions.users.values()].filter(u => u.id !== client.user.id).map(u => u.id),
+            adaLampiran: message.attachments.size > 0,
+            adaMention: message.mentions.users.size > 0,
+            timeoutMs: 4000,
+        }, async (prompt) => {
+            const k = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt, config: { maxOutputTokens: 60 } });
+            return k.text;
+        });
+    const intent = rute.intent;
+    console.log('🧭 Rute:', intent, '(' + rute.sumber + ')', JSON.stringify(rute.params), '-', actualMessage.slice(0, 80));
+
     // Countdown fleksibel, GIF animasi lokal. Target menyesuaikan
     // permintaan: durasi ("10 menit"), tahun baru ("2028"), atau
     // tanggal/jam ("besok jam 7"). Tanpa argumen = tahun baru berikutnya.
-    if (/^(countdown|hitung mundur|tahun baru|menuju \d{4})\b/i.test(actualMessage) || /countdown/i.test(actualMessage)) {
+    if (intent === 'COUNTDOWN') {
         const pilihan = countdown.parseCountdown(actualMessage);
         if (!pilihan.valid) return message.reply(pilihan.pesan);
         try {
@@ -227,7 +246,7 @@ async function tanganiPesan(message) {
 
     // Permintaan lagu langsung ke Spotify, sebelum klasifikasi maksud
     // dan web search berita.
-    const kueriLagu = deteksiPermintaanLagu(actualMessage);
+    const kueriLagu = intent === 'LAGU' ? (rute.params.kueri || deteksiPermintaanLagu(actualMessage)) : null;
     if (kueriLagu) {
         try {
             const lagu = await cariLagu(kueriLagu);
@@ -255,7 +274,7 @@ async function tanganiPesan(message) {
     // HuezaAI dev (31 Des 2026): info gempa langsung dari data terbuka BMKG,
     // sebelum klasifikasi maksud. "info gempa tadi pagi di Ponorogo" harus
     // dijawab data gempa, bukan profil pengirim.
-    const mintaGempa = deteksiPermintaanGempa(actualMessage);
+    const mintaGempa = intent === 'GEMPA' ? (deteksiPermintaanGempa(actualMessage) || { lokasi: rute.params.kota || '' }) : null;
     if (mintaGempa) {
         try {
             const semua = await daftarGempa();
@@ -281,7 +300,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): peringatan dini cuaca BMKG (feed RSS/CAP resmi).
-    const mintaPeringatan = deteksiPeringatanDini(actualMessage);
+    const mintaPeringatan = intent === 'PERINGATAN' ? (deteksiPeringatanDini(actualMessage) || { saring: rute.params.kota || '' }) : null;
     if (mintaPeringatan) {
         try {
             const items = await ambilPeringatanDini(mintaPeringatan.saring);
@@ -297,7 +316,7 @@ async function tanganiPesan(message) {
     // HuezaAI dev (31 Des 2026): embed cuaca lengkap — kondisi saat ini
     // BMKG, peluang hujan/per jam/mingguan Open-Meteo, grafik suhu lokal
     // terlampir; sumber dilabeli jujur di footer.
-    const mintaCuaca = deteksiPermintaanCuaca(actualMessage);
+    const mintaCuaca = intent === 'CUACA' ? { kota: rute.params.kota || (deteksiPermintaanCuaca(actualMessage) || {}).kota || 'ponorogo' } : null;
     if (mintaCuaca) {
         try {
             const dataCuaca = await ambilCuacaLengkap(mintaCuaca.kota);
@@ -312,10 +331,9 @@ async function tanganiPesan(message) {
 
     // HuezaAI dev (31 Des 2026): Gemini mengenali maksud pesan bebas,
     // biar fitur jalan tanpa kata kunci persis.
-    if (message.guild && actualMessage.length < 120 && !deteksiPermintaanProfil(actualMessage, [...message.mentions.users.values()].filter(u => u.id !== client.user.id).map(u => u.id))) {
+    if (message.guild && ['LEVEL', 'LEADERBOARD', 'KUIS', 'KLASEMEN_BOLA', 'KLASEMEN_F1', 'KURS', 'JADWAL_BOLA'].includes(intent)) {
         try {
-            const klas = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: `Klasifikasikan maksud pesan Discord ini. Balas HANYA satu kata: LEVEL (nanya level/XP sendiri, BUKAN nanya profil), LEADERBOARD (nanya peringkat member), KUIS (minta kuis/tebak-tebakan), KLASEMEN_BOLA (nanya klasemen/peringkat tim liga bola), KLASEMEN_F1 (nanya klasemen F1), KURS (nanya kurs mata uang/dollar), JADWAL_BOLA (nanya jadwal/hasil pertandingan bola), LAINNYA.\nPesan: "${actualMessage}"`, config: { maxOutputTokens: 10 } });
-            const maksud = (klas.text || '').trim().toUpperCase();
+            const maksud = intent;
             if (maksud.includes('LEVEL')) {
                 const fs = require('fs');
                 let data = {}; try { data = JSON.parse(fs.readFileSync(__dirname + '/xp.json', 'utf8')); } catch (_) {}
@@ -347,9 +365,9 @@ async function tanganiPesan(message) {
             }
             if (maksud.includes('KLASEMEN_BOLA') || maksud.includes('KLASEMEN_F1') || maksud.includes('KURS') || maksud.includes('JADWAL_BOLA')) {
                 // Teruskan ke handler langsung di bawah dengan menyuntikkan kata pemicu.
-                message.content = '-ai ' + ({ KLASEMEN_BOLA: 'klasemen liga inggris', KLASEMEN_F1: 'klasemen f1', KURS: 'kurs dollar sekarang', JADWAL_BOLA: 'jadwal bola liga inggris' })[maksud.trim()] || message.content;
+                message.content = '-ai ' + ({ KLASEMEN_BOLA: 'klasemen liga ' + (rute.params.liga || 'inggris'), KLASEMEN_F1: 'klasemen f1', KURS: 'kurs dollar sekarang', JADWAL_BOLA: 'jadwal bola liga inggris' })[maksud] || message.content;
             }
-        } catch (e) { console.log('Klasifikasi maksud gagal:', e.message); }
+        } catch (e) { console.log('Handler intent gagal:', e.message); }
     }
 
     const isAbsoluteOwner = OWNER_ID !== '' && userId === OWNER_ID; 
@@ -357,7 +375,7 @@ async function tanganiPesan(message) {
     const hasGodAccess = isAbsoluteOwner || isAdmin;
 
     // HuezaAI dev (31 Des 2026): rapikan channel tanpa kategori, langsung tanpa AI.
-    if (!isDM && hasGodAccess && /(sesuaikan|rapikan|beresin|masukkan|pindahkan)/i.test(actualMessage) && /(category|kategori)/i.test(actualMessage) && /(ga|tidak|belum|tanpa|luar)/i.test(actualMessage)) {
+    if (!isDM && hasGodAccess && ['AKSI_SERVER', 'SETUP'].includes(intent) && /(sesuaikan|rapikan|beresin|masukkan|pindahkan)/i.test(actualMessage) && /(category|kategori)/i.test(actualMessage) && /(ga|tidak|belum|tanpa|luar)/i.test(actualMessage)) {
         const { ChannelType } = require('discord.js');
         const kategoris = [...message.guild.channels.cache.filter(c => c.type === ChannelType.GuildCategory).values()];
         const tanpa = [...message.guild.channels.cache.filter(c => c.type !== ChannelType.GuildCategory && !c.parentId).values()];
@@ -385,7 +403,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): pasangkan role ke member, langsung tanpa AI.
-    if (!isDM && hasGodAccess && /role/i.test(actualMessage) && /(pasang|kasih|berikan|bagikan|sesuai|member|anggota|nya|dong)/i.test(actualMessage) && !/(buat|bikin|hapus|rename|ganti nama)/i.test(actualMessage)) {
+    if (!isDM && hasGodAccess && ['AKSI_SERVER', 'SETUP'].includes(intent) && /role/i.test(actualMessage) && /(pasang|kasih|berikan|bagikan|sesuai|member|anggota|nya|dong)/i.test(actualMessage) && !/(buat|bikin|hapus|rename|ganti nama)/i.test(actualMessage)) {
         const roles = [...message.guild.roles.cache.values()].filter(r => r.name !== '@everyone' && !r.managed);
         const cariRole = (pola) => roles.find(r => pola.test(r.name.toLowerCase()));
         const roleMember = cariRole(/member|anggota|warga|penduduk/);
@@ -406,7 +424,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): daftar server bot, KHUSUS owner asli.
-    if (/(server mana|masuk server|daftar server|list server|server apa saja)/i.test(actualMessage)) {
+    if (intent === 'DAFTAR_SERVER') {
         if (!isAbsoluteOwner) return message.reply('Perintah itu khusus Boss.');
         const daftar = [...client.guilds.cache.values()].map((g, i) => `${i + 1}. **${g.name}** — ${g.memberCount} member (ID: ${g.id})`).join('\n');
         return message.reply(`🌐 Aku masuk di ${client.guilds.cache.size} server:\n${daftar}`);
@@ -434,7 +452,7 @@ async function tanganiPesan(message) {
         const namaMatch = actualMessage.match(/server\s+(?:bernama\s+)?([A-Za-z0-9 _.-]+?)(?:\s+konfirmasi:.*)?$/i);
         return [actualMessage, idMatch ? idMatch[1] : null, konfMatch ? konfMatch[1] : null, namaMatch ? namaMatch[1].trim() : null];
     })();
-    if (cmdHapusServer) {
+    if (cmdHapusServer && ['AKSI_SERVER', 'SETUP'].includes(intent)) {
         const target = cmdHapusServer[1] ? client.guilds.cache.get(cmdHapusServer[1])
             : (cmdHapusServer[3] ? [...client.guilds.cache.values()].find(g => g.name.toLowerCase() === cmdHapusServer[3].toLowerCase()) : message.guild);
         if (!target) return message.reply('Server tujuan tidak ketemu. Sebut ID server-nya, atau jalankan perintah ini di server yang mau dikosongkan.');
@@ -458,8 +476,8 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): klasemen liga langsung dari ESPN.
-    if (/(klasemen|peringkat|posisi tim|tabel liga)/i.test(actualMessage + message.content) && /(inggris|spanyol|italia|jerman|prancis|indonesia|liga|premier)/i.test(actualMessage + message.content)) {
-        const ligaMatch = actualMessage.match(/(inggris|spanyol|italia|jerman|prancis|indonesia)/i);
+    if (intent === 'KLASEMEN_BOLA') {
+        const ligaMatch = rute.params.liga ? [null, rute.params.liga] : (actualMessage + message.content).match(/(inggris|spanyol|italia|jerman|prancis|indonesia)/i);
         try {
             const tabel = await klasemen(ligaMatch ? ligaMatch[1].toLowerCase() : 'inggris');
             const kodeLiga = { inggris: 'eng.1', spanyol: 'esp.1', italia: 'ita.1', jerman: 'ger.1', prancis: 'fra.1', indonesia: 'idn.1' }[ligaMatch ? ligaMatch[1].toLowerCase() : 'inggris'];
@@ -474,7 +492,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): klasemen F1 dari ESPN.
-    if (/(klasemen|peringkat|posisi|poin)/i.test(actualMessage + message.content) && /\bf1\b|formula/i.test(actualMessage + message.content)) {
+    if (intent === 'KLASEMEN_F1') {
         try {
             const res = await fetch('https://site.api.espn.com/apis/v2/sports/racing/f1/standings', { headers: { 'User-Agent': 'Mozilla/5.0' } });
             const data = await res.json();
@@ -489,7 +507,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): kurs mata uang langsung.
-    if (/(kurs|dollar|dolar|usd|mata uang)/i.test(actualMessage + message.content) && /(berapa|harga|kurs|sekarang|hari ini)/i.test(actualMessage + message.content)) {
+    if (intent === 'KURS') {
         try {
             const res = await fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=IDR,EUR,SGD,MYR,JPY');
             const d = await res.json();
@@ -498,7 +516,7 @@ async function tanganiPesan(message) {
         } catch (e) { console.log('Gagal kurs:', e.message); }
     }
     // Jadwal & hasil bola hari ini (Liga Inggris).
-    if (/(jadwal|hasil|pertandingan|main)/i.test(actualMessage + message.content) && /(bola|liga inggris|premier|mu|arsenal|liverpool|city|chelsea)/i.test(actualMessage + message.content)) {
+    if (intent === 'JADWAL_BOLA') {
         try {
             const res = await fetch('https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard');
             const d = await res.json();
@@ -517,7 +535,7 @@ async function tanganiPesan(message) {
     // bot sendiri tidak terhitung ("info gempa..." pernah salah masuk sini
     // lalu menampilkan profil pengirim).
     const disebutProfil = [...message.mentions.users.values()].filter(u => u.id !== client.user.id);
-    const mintaProfil = deteksiPermintaanProfil(actualMessage, disebutProfil.map(u => u.id));
+    const mintaProfil = intent === 'PROFIL' ? (deteksiPermintaanProfil(actualMessage, disebutProfil.map(u => u.id)) || { sendiri: disebutProfil.length === 0 }) : null;
     if (mintaProfil) {
         try {
             const targetUser = mintaProfil.sendiri ? message.author : disebutProfil[0];
@@ -545,7 +563,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): info server lengkap.
-    if (/(info server|profil server)/i.test(actualMessage) && message.guild) {
+    if (intent === 'INFO_SERVER' && message.guild) {
         const g = message.guild;
         const owner = await g.fetchOwner().catch(() => null);
         const embed = new EmbedBuilder()
@@ -566,7 +584,7 @@ async function tanganiPesan(message) {
         return message.reply({ embeds: [embed] });
     }
     // Stiker dari foto terlampir.
-    if (/(stiker|sticker)/i.test(actualMessage) && message.attachments.size > 0 && message.guild) {
+    if (intent === 'STIKER' && message.attachments.size > 0 && message.guild) {
         try {
             const lampiran = message.attachments.first();
             const nama = (actualMessage.match(/stiker\s+(\S+)/i) || [])[1] || 'stiker' + Date.now().toString().slice(-5);
@@ -575,7 +593,7 @@ async function tanganiPesan(message) {
         } catch (e) { return message.reply('Gagal bikin stiker: ' + e.message + ' (slot stiker mungkin penuh / gambar terlalu besar, maks 512KB PNG)'); }
     }
     // Anti-spam on/off per server (admin/owner).
-    if (/anti.?spam/i.test(actualMessage) && message.guild) {
+    if (intent === 'ANTI_SPAM' && message.guild) {
         if (!hasGodAccess) return message.reply('⛔ Khusus admin/owner server.');
         const fs = require('fs');
         const file = __dirname + '/antispam.json';
@@ -588,7 +606,7 @@ async function tanganiPesan(message) {
 
     // HuezaAI dev (31 Des 2026): purge langsung tanpa AI.
     const cmdPurge = actualMessage.match(/^(?:purge|bersihkan|hapus)\s+(\d+)\s*(?:pesan|chat)?$/i);
-    if (cmdPurge && message.guild) {
+    if (cmdPurge && intent === 'PURGE' && message.guild) {
         if (!hasGodAccess) return message.reply('⛔ Khusus admin/owner.');
         const n = Math.min(parseInt(cmdPurge[1]), 100);
         let terhapus = await message.channel.bulkDelete(n, true).catch(() => null);
@@ -604,7 +622,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): rename + kosongkan semua channel, owner + konfirmasi.
-    if (/(rename|ganti nama)/i.test(actualMessage) && /(semua|seluruh|all)/i.test(actualMessage) && /channel/i.test(actualMessage) && /(kosong|hapus isi|bersihkan isi)/i.test(actualMessage) && message.guild) {
+    if (['AKSI_SERVER', 'PERCANTIK', 'PURGE'].includes(intent) && /(rename|ganti nama)/i.test(actualMessage) && /(semua|seluruh|all)/i.test(actualMessage) && /channel/i.test(actualMessage) && /(kosong|hapus isi|bersihkan isi)/i.test(actualMessage) && message.guild) {
         if (userId !== message.guild.ownerId) return message.reply('⛔ Khusus owner server.');
         const namaTujuan = (actualMessage.match(/menjadi\s+(\S+)/i) || actualMessage.match(/jadi\s+(\S+)/i) || [])[1] || null;
         konfirmasiRenameKosong.set(userId, { guildId: message.guild.id, waktu: Date.now(), namaTujuan });
@@ -646,7 +664,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): percantik server = rename semua channel gaya modern.
-    if (/(percantik|perindah|makeover|restyle|cantikkan|rapikan channel|rapihkan channel|baguskan server|kerenkan server)/i.test(actualMessage) && message.guild) {
+    if (intent === 'PERCANTIK' && message.guild) {
         if (!hasGodAccess) return message.reply('⛔ Khusus admin/owner.');
         let direname = 0;
         for (const ch of [...message.guild.channels.cache.values()]) {
@@ -660,13 +678,13 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): tanya nama bot, jawab langsung.
-    if (/(nama (kamu|lu|lo|mu)|namalu|namamu|siapa nama)/i.test(actualMessage) && actualMessage.length < 40) {
+    if (intent === 'NAMA_BOT') {
         const display = message.guild && message.guild.members.me.nickname;
         return message.reply(display && display !== 'HuezaAI' ? `Namaku **HuezaAI**! 🤖 Di server ini aku dipanggil **${display}**, itu cuma display name.` : 'Namaku **HuezaAI**! 🤖');
     }
 
     // HuezaAI dev (31 Des 2026): siapa owner server -> kartu profil owner.
-    if (/(siapa owner|owner server ini siapa|siapa pemilik server|pemilik server ini siapa)/i.test(actualMessage) && message.guild) {
+    if (intent === 'OWNER_SERVER' && message.guild) {
         const owner = await message.guild.fetchOwner().catch(() => null);
         if (owner) {
             const { EmbedBuilder } = require('discord.js');
@@ -684,7 +702,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): siapa saja admin -> daftar tag dalam embed.
-    if (/(admin|administrator)/i.test(actualMessage) && /(siapa|daftar|list)/i.test(actualMessage) && message.guild) {
+    if (intent === 'DAFTAR_ADMIN' && message.guild) {
         const members = message.guild.members.cache;
         const admin = [...members.values()].filter(m => !m.user.bot && m.permissions.has(PermissionsBitField.Flags.Administrator));
         const { EmbedBuilder } = require('discord.js');
@@ -695,7 +713,7 @@ async function tanganiPesan(message) {
     }
 
     // HuezaAI dev (31 Des 2026): sebutkan semua member -> daftar tag.
-    if (/(member|anggota)/i.test(actualMessage) && /(semua|siapa|daftar|list|sebut)/i.test(actualMessage) && message.guild) {
+    if (intent === 'DAFTAR_MEMBER' && message.guild) {
         const semua = [...message.guild.members.cache.values()];
         const { EmbedBuilder } = require('discord.js');
         const daftar = semua.map(m => `• <@${m.id}>${m.user.bot ? ' 🤖' : ''}${m.id === message.guild.ownerId ? ' 👑' : ''}`).join('\n');
@@ -718,7 +736,7 @@ async function tanganiPesan(message) {
     if (cmdSSTanpaUrl) {
         return message.reply('Web yang mana? Kasih URL-nya, contoh: `-ai ss https://contoh.com` atau sekalian klik: `-ai ss https://contoh.com klik Masuk`');
     }
-    if (cmdPantau || cmdStopPantau || cmdDaftarPantau || cmdSS || cmdKlik) {
+    if ((cmdPantau || cmdStopPantau || cmdDaftarPantau || cmdSS || cmdKlik) && intent === 'AKSI_SERVER') {
         if (!hasGodAccess) return message.reply('Perintah pantau web/screenshot/klik hanya untuk owner dan admin server.');
         try {
             if (cmdPantau) {
@@ -799,7 +817,7 @@ async function tanganiPesan(message) {
     // Jalan tengah (31 Des 2026): lampiran atau kata perintah umum juga
     // dianggap mode suruh-suruh, biar mantra tidak kelewat.
     const kataPerintahUmum = /\b(tolong|suruh|buatkan|bikinkan|jadikan|pasang|tampilkan|putarkan|carikan|kirimkan|lanjut|gas)\b/i;
-    const modeSuruh = hasGodAccess && (kataAksi.test(actualMessage) || kataPerintahUmum.test(actualMessage) || kataKunci.cocokKataKunci(actualMessage) || adaPesanSuara || message.attachments.size > 0);
+    const modeSuruh = hasGodAccess && (['AKSI_SERVER', 'SETUP', 'GAMBAR'].includes(intent) || adaPesanSuara); // intent router, bukan kata kunci nyantol
 
     if (hasGodAccess && !modeSuruh) {
         adminGuidance = `Pengguna ini terverifikasi punya otoritas, tapi pesannya obrolan biasa. Jawab santai dan singkat, tanpa mantra eksekusi apa pun.`;
@@ -947,7 +965,7 @@ ${adminGuidance}`;
     }
     tugasBertahap.catatPerintah(message.channel.id, userId, actualMessage);
     let hasilCari = '';
-    if (!deteksiPermintaanLagu(actualMessage) && /(berita|terbaru|terkini|hari ini|fakta terbaru|cari tahu|cari tau|skor akhir|harga emas|harga bitcoin|gempa terbaru|viral hari ini)/i.test(actualMessage) && actualMessage.length > 8) {
+    if (intent === 'BERITA' && actualMessage.length > 8) {
         try {
             const kueri = actualMessage.replace(/\b(coba|kasih|aku|tolong|dong|ya|nih|lengkap|beri|berikan|tampilkan|carikan|cariin)\b/gi, '').replace(/\s+/g, ' ').trim();
             const items = await cariWeb(kueri || actualMessage);
