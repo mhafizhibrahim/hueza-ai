@@ -16,6 +16,7 @@ const { cariWeb } = require('./cari-web.js');
 const { klasemen } = require('./klasemen.js');
 const komunitas = require('./komunitas.js');
 const kataKunci = require('./kata-kunci.js');
+const { namaModernChannel } = require('./percantik.js');
 const { buatVideo } = require('./video.js');
 const { cariLagu, cariYoutube } = require('./spotify.js');
 const { buatPantauWeb } = require('./pantau-web.js');
@@ -523,12 +524,10 @@ async function tanganiPesan(message) {
         if (Date.now() - pending.waktu > 120000) return message.reply('Konfirmasinya kedaluwarsa. Ulangi perintahnya.');
         const guild = client.guilds.cache.get(pending.guildId);
         if (!guild || userId !== guild.ownerId) return message.reply('⛔ Khusus owner server itu.');
-        const emojiChannel = (nama) => /umum|general|ngobrol|chat/.test(nama) ? '💬' : /pengumuman|info|announce/.test(nama) ? '📢' : /voice|vc|musik|music/.test(nama) ? '🔊' : /game|gaming/.test(nama) ? '🎮' : /foto|media|gambar/.test(nama) ? '📸' : /bot|command|perintah/.test(nama) ? '🤖' : /rules|aturan|peraturan/.test(nama) ? '📜' : '📌';
         let direname = 0, dikosongkan = 0;
         for (const ch of [...guild.channels.cache.values()]) {
             try {
-                const namaBersih = ch.name.replace(/^[\p{Emoji}\s・-]+/u, '').toLowerCase().replace(/\s+/g, '-');
-                await ch.setName(pending.namaTujuan ? pending.namaTujuan.toLowerCase().slice(0, 90) : `${emojiChannel(namaBersih)}・${namaBersih}`, 'Rename semua channel oleh owner');
+                await ch.setName(pending.namaTujuan ? pending.namaTujuan.toLowerCase().slice(0, 90) : namaModernChannel(ch), 'Rename semua channel oleh owner');
                 direname++;
             } catch (_) {}
             if (ch.isTextBased && ch.isTextBased() && ch.messages) {
@@ -557,12 +556,10 @@ async function tanganiPesan(message) {
     // HuezaAI dev (31 Des 2026): percantik server = rename semua channel gaya modern.
     if (/(percantik|perindah|makeover|restyle|cantikkan|rapikan channel|rapihkan channel|baguskan server|kerenkan server)/i.test(actualMessage) && message.guild) {
         if (!hasGodAccess) return message.reply('⛔ Khusus admin/owner.');
-        const emojiChannel = (nama) => /umum|general|ngobrol|chat/.test(nama) ? '💬' : /pengumuman|info|announce/.test(nama) ? '📢' : /voice|vc|musik|music/.test(nama) ? '🔊' : /game|gaming/.test(nama) ? '🎮' : /foto|media|gambar/.test(nama) ? '📸' : /bot|command|perintah/.test(nama) ? '🤖' : /rules|aturan|peraturan/.test(nama) ? '📜' : '📌';
         let direname = 0;
         for (const ch of [...message.guild.channels.cache.values()]) {
             try {
-                const namaBersih = ch.name.replace(/^[\p{Emoji}\s・-]+/u, '').toLowerCase().replace(/\s+/g, '-');
-                await ch.setName(`${emojiChannel(namaBersih)}・${namaBersih}`, 'Percantik server');
+                await ch.setName(namaModernChannel(ch), 'Percantik server');
                 direname++;
                 await new Promise(r => setTimeout(r, 400));
             } catch (_) {}

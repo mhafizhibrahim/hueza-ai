@@ -2,6 +2,7 @@
 const { cariWeb } = require('./cari-web.js');
 const { klasemen } = require('./klasemen.js');
 const countdown = require('./countdown.js');
+const { namaModernChannel } = require('./percantik.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -22,5 +23,18 @@ const countdown = require('./countdown.js');
     await tes('Countdown puasa/Ramadan 1448 H', async () => { const r = countdown.parseCountdown('countdown puasa', KINI); const r2 = countdown.parseCountdown('countdown ramadan', KINI); return r.valid && r.jenis === 'ramadan' && r.tahunHijriah === 1448 && r.target === countdown.targetWib(2027, 1, 8) && r2.target === r.target && /sidang isbat/.test(r.catatan); });
     await tes('Countdown GIF durasi 10 menit', async () => { const r = countdown.parseCountdown('countdown 10 menit', Date.now()); const g = await countdown.buatGifCountdown(Date.now(), r); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 100000; });
     await tes('Countdown GIF 2028', async () => { const g = await countdown.buatGifCountdown(Date.now(), 2028); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 100000; });
+    await tes('Percantik: emoji beda per fungsi channel', async () => {
+        const contoh = [
+            [{ name: 'ngobrol-santai', type: 0 }, '💬'], [{ name: 'pengumuman', type: 0 }, '📢'],
+            [{ name: 'aturan-server', type: 0 }, '📜'], [{ name: 'mabar-roblox', type: 0 }, '🎮'],
+            [{ name: 'galeri-foto', type: 0 }, '📸'], [{ name: 'bot-command', type: 0 }, '🤖'],
+            [{ name: 'musik', type: 2 }, '🎵'], [{ name: 'Lobby', type: 2 }, '🔊'],
+            [{ name: 'AFK', type: 2 }, '💤'], [{ name: 'tugas-sekolah', type: 0 }, '📚'],
+            [{ name: 'welcome', type: 0 }, '👋'], [{ name: 'level-up', type: 0 }, '🏆'],
+            [{ name: '📌・welcome', type: 0 }, '👋'], [{ name: 'INFORMASI', type: 4 }, '📢'],
+            [{ name: 'xyz-abc', type: 0, parent: { name: '🎮 Gaming' } }, '🎮'],
+        ];
+        return contoh.every(([ch, e]) => namaModernChannel(ch).startsWith(e));
+    });
     console.log(hasil.join('\n'));
 })();
