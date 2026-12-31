@@ -286,13 +286,34 @@ async function tanganiPesan(message) {
     if (intent === 'COUNTDOWN') {
         const pilihan = countdown.parseCountdown(actualMessage);
         if (!pilihan.valid) return message.reply(pilihan.pesan);
+        // Realtime: sesudah terkirim, pesan diedit berkala dengan angka
+        // terbaru sampai target tercapai (GIF hanya visual pembuka).
+        const live = countdown.bisaLive();
+        const sisaAwal = pilihan.target - Date.now();
+        const opsiEmbed = { live, intervalDetik: sisaAwal <= 15 * 60000 ? 1 : 60, tanpaDetik: sisaAwal > 15 * 60000 };
         try {
+            if (live) {
+                // GIF per-detik: render untuk batas detik WIB beberapa
+                // detik ke depan, kirim tepat di batas itu supaya angka
+                // GIF dan embed selaras sejak detik pertama.
+                const perkiraanRender = 1500 + Math.min(65, Math.ceil(sisaAwal / 1000) + 2) * 55;
+                const mulaiPada = countdown.batasDetikBerikut(Date.now() + perkiraanRender);
+                const hasil = await countdown.buatGifLive(mulaiPada, pilihan);
+                const tunggu = mulaiPada - Date.now();
+                if (tunggu > 0) await new Promise(r => setTimeout(r, tunggu));
+                const lampiran = new AttachmentBuilder(hasil.gif, { name: pilihan.namaFile });
+                const terkirim = await message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan, opsiEmbed)], files: [lampiran] });
+                countdown.mulaiCountdownLive(terkirim, EmbedBuilder, pilihan, { AttachmentBuilder, gifMulaiPada: hasil.mulaiPada, gifBerakhirPada: hasil.berakhirPada });
+                return terkirim;
+            }
             const gif = await countdown.buatGifCountdown(Date.now(), pilihan);
             const lampiran = new AttachmentBuilder(gif, { name: pilihan.namaFile });
-            return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan)], files: [lampiran] });
+            return await message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan, opsiEmbed)], files: [lampiran] });
         } catch (e) {
             console.log('Gagal countdown:', e.message);
-            return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan).setImage(null)] });
+            const terkirim = await message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan, { ...opsiEmbed, urlGambar: null })] });
+            if (live) countdown.mulaiCountdownLive(terkirim, EmbedBuilder, pilihan, { AttachmentBuilder });
+            return terkirim;
         }
     }
 

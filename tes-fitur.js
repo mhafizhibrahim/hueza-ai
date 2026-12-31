@@ -33,6 +33,88 @@ const videoLirik = require('./video.js');
     await tes('Countdown puasa/Ramadan 1448 H', async () => { const r = countdown.parseCountdown('countdown puasa', KINI); const r2 = countdown.parseCountdown('countdown ramadan', KINI); return r.valid && r.jenis === 'ramadan' && r.tahunHijriah === 1448 && r.target === countdown.targetWib(2027, 1, 8) && r2.target === r.target && /sidang isbat/.test(r.catatan); });
     await tes('Countdown GIF durasi 10 menit', async () => { const r = countdown.parseCountdown('countdown 10 menit', Date.now()); const g = await countdown.buatGifCountdown(Date.now(), r); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 100000; });
     await tes('Countdown GIF 2028', async () => { const g = await countdown.buatGifCountdown(Date.now(), 2028); return g.subarray(0, 6).toString() === 'GIF89a' && g.length > 100000; });
+    await tes('Countdown LIVE: interval edit adaptif + batas 1 jam', async () => {
+        const i = countdown.intervalEditMs;
+        const mulai = Date.now();
+        return i(30000) === 2000 && i(10 * 60000) === 5000 && i(30 * 60000) === 10000
+            && i(5 * 3600000) === 60000 && i(3 * 86400000) === 300000
+            && countdown.batasLiveMs(mulai, mulai + 30 * 60000) === mulai + 30 * 60000
+            && countdown.batasLiveMs(mulai, mulai + 3 * 86400000) === mulai + 3600000;
+    });
+    await tes('Countdown LIVE: edit berkala sampai perayaan', async () => {
+        const { EmbedBuilder } = require('discord.js');
+        const pilihan = countdown.parseCountdown('countdown 2 detik', Date.now());
+        const editan = []; const terkirim = [];
+        const pesanPalsu = {
+            attachments: { first: () => ({ id: '123', name: 'countdown.gif', url: 'https://cdn.example/countdown.gif' }) },
+            edit: async (payload) => { editan.push({ ...payload.embeds[0].toJSON(), lampiranDipertahankan: !!(payload.attachments && payload.attachments[0] && payload.attachments[0].id === '123') }); },
+            channel: { send: async (payload) => { terkirim.push(payload.content); } },
+        };
+        const entri = countdown.mulaiCountdownLive(pesanPalsu, EmbedBuilder, pilihan, { intervalMs: () => 400 });
+        if (!entri) return false;
+        await new Promise(r => setTimeout(r, 3200));
+        const detikTerlihat = editan.map(e => (e.fields || []).find(f => /Detik/.test(f.name))?.value);
+        return editan.length >= 3
+            && /LIVE/.test(editan[0].description)
+            && editan[0].image.url === 'attachment://countdown.gif' && editan.every(e => e.lampiranDipertahankan)
+            && new Set(detikTerlihat).size >= 2
+            && /Waktunya tiba/.test(editan[editan.length - 1].description)
+            && terkirim.length === 1 && /Waktunya tiba/.test(terkirim[0])
+            && countdown.jumlahLive() === 0;
+    });
+    await tes('Countdown LIVE: berhenti di batas tanpa perayaan', async () => {
+        const { EmbedBuilder } = require('discord.js');
+        const pilihan = countdown.parseCountdown('countdown 2 hari', Date.now());
+        const editan = []; const terkirim = [];
+        const pesanPalsu = {
+            edit: async (payload) => { editan.push(payload.embeds[0].toJSON()); },
+            channel: { send: async (payload) => { terkirim.push(payload.content); } },
+        };
+        const entri = countdown.mulaiCountdownLive(pesanPalsu, EmbedBuilder, pilihan, { intervalMs: () => 300, batasMs: Date.now() + 900 });
+        if (!entri) return false;
+        await new Promise(r => setTimeout(r, 1800));
+        return editan.length >= 2
+            && /Update realtime berhenti/.test(editan[editan.length - 1].description)
+            && terkirim.length === 0
+            && countdown.jumlahLive() === 0;
+    });
+    await tes('Countdown GIF LIVE per-detik selaras batas WIB', async () => {
+        const pilihan = countdown.parseCountdown('countdown 9 menit', Date.now());
+        const mulaiPada = countdown.batasDetikBerikut(Date.now() + 4000);
+        const hasil = await countdown.buatGifLive(mulaiPada, pilihan);
+        // Frame f tampil pada mulaiPada+f detik dan angkanya sisa saat itu:
+        // detik frame berurutan turun tepat 1 per frame.
+        const detikFrame = [0, 1, 2, 30, 64].map(f => countdown.sisaWaktu(mulaiPada + f * 1000, pilihan.target));
+        return hasil.gif.subarray(0, 6).toString() === 'GIF89a'
+            && hasil.mulaiPada % 1000 === 0 && hasil.frame === 65
+            && hasil.berakhirPada === mulaiPada + 65000
+            && detikFrame[0].menit === 8 && detikFrame[4].totalMs === detikFrame[0].totalMs - 64000;
+    });
+    await tes('Countdown LIVE: GIF diganti lampiran baru saat frame habis', async () => {
+        const { EmbedBuilder } = require('discord.js');
+        const pilihan = countdown.parseCountdown('countdown 9 menit', Date.now());
+        const editan = [];
+        const pesanPalsu = {
+            attachments: { first: () => ({ id: '111', name: 'countdown.gif', url: 'https://cdn.example/lama.gif' }) },
+            edit: async (payload) => {
+                editan.push(payload);
+                return { attachments: { first: () => ({ id: '222', name: 'countdown.gif', url: 'https://cdn.example/baru.gif' }) } };
+            },
+            channel: { send: async () => {} },
+        };
+        let renderDipanggil = 0;
+        const entri = countdown.mulaiCountdownLive(pesanPalsu, EmbedBuilder, pilihan, {
+            intervalMs: () => 200,
+            gifBerakhirPada: Date.now() + 300,
+            buatLampiran: (buf, nama) => ({ buf, nama }),
+            renderGif: async (mulaiPada) => { renderDipanggil++; return { gif: Buffer.from('GIF89a-baru'), mulaiPada, berakhirPada: mulaiPada + 65000 }; },
+        });
+        if (!entri) return false;
+        await new Promise(r => setTimeout(r, 1200));
+        entri.berhenti();
+        const ganti = editan.find(e => e.files && e.files[0] && e.files[0].buf.toString() === 'GIF89a-baru');
+        return renderDipanggil >= 1 && !!ganti && countdown.jumlahLive() === 0;
+    });
     await tes('Percantik: emoji beda per fungsi channel', async () => {
         const contoh = [
             [{ name: 'ngobrol-santai', type: 0 }, '💬'], [{ name: 'pengumuman', type: 0 }, '📢'],
