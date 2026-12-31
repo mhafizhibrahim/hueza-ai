@@ -1,1 +1,14 @@
-{"activity":"Menunggu Perintah (-ai)","avatarUrl":"https://cdn.discordapp.com/avatars/1563451174055579698/7511c684515791497133a9011e4938c8.webp?size=256","name":"HuezaAI","prefix":"-ai","servers":4,"startedAt":"2026-12-31T09:13:34Z","status":"idle","tag":"HuezaAI#3270","updatedAt":"2026-12-31T09:20:05Z"}
+{
+  "name": "HuezaAI",
+  "tag": "HuezaAI#3270",
+  "avatarUrl": "https://cdn.discordapp.com/avatars/1563451174055579698/d42b942be1b1c69b90a51eacf0a4ee0a.webp?size=256",
+  "bannerUrl": null,
+  "bio": "",
+  "status": "idle",
+  "activity": "Menunggu Perintah (-ai)",
+  "servers": 4,
+  "prefix": "-ai",
+  "startedAt": "2026-12-31T09:31:33.083Z",
+  "accent": "#85ace9",
+  "updatedAt": "2026-12-31T09:32:33.946Z"
+}

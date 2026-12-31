@@ -10,6 +10,7 @@
     --bg:#070b14; --ink:#f4f7fc; --muted:rgba(226,234,248,.72);
     --faint:rgba(226,234,248,.48); --rule:rgba(160,190,235,.16);
     --accent:#4da3ff; --green:#3ddc84; --amber:#f5b83d; --red:#ff6b5e;
+    --amb:38,110,220; --amb2:10,60,140;
   }
   *{box-sizing:border-box}
   html{-webkit-text-size-adjust:100%}
@@ -17,12 +18,20 @@
     font:16px/1.55 -apple-system,"Segoe UI",system-ui,sans-serif;
     overflow-x:hidden}
   /* backdrop: cahaya biru pekat dari avatar HuezaAI, bukan gradien generik */
-  body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  /* ambient: warna cahaya diturunkan dari avatar/banner bot saat ini,
+     diisi JavaScript lewat --amb/--amb2; dua lapis untuk crossfade halus */
+  .ambient{position:fixed;inset:0;z-index:-1;pointer-events:none;
+    transition:opacity 1.6s ease}
+  .ambient .glow{position:absolute;inset:0;
     background:
-      radial-gradient(900px 620px at 28% 8%, rgba(38,110,220,.55), transparent 62%),
-      radial-gradient(760px 560px at 88% 30%, rgba(10,60,140,.5), transparent 65%),
-      radial-gradient(1000px 700px at 50% 115%, rgba(8,34,84,.65), transparent 70%),
+      radial-gradient(900px 620px at 28% 8%, rgba(var(--amb),.5), transparent 62%),
+      radial-gradient(760px 560px at 88% 30%, rgba(var(--amb2),.45), transparent 65%),
+      radial-gradient(1000px 700px at 50% 115%, rgba(var(--amb2),.55), transparent 70%),
       linear-gradient(180deg,#0a1224 0%,#070b14 55%,#05080f 100%)}
+  .ambient .banner{position:absolute;inset:0;background-size:cover;
+    background-position:center 20%;opacity:0;transition:opacity 1.6s ease;
+    -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.5),transparent 55%);
+    mask-image:linear-gradient(180deg,rgba(0,0,0,.5),transparent 55%)}
   ::selection{background:var(--accent);color:#04101f}
   a{color:inherit}
   .page{max-width:1080px;margin:0 auto;padding:0 24px 80px}
@@ -98,6 +107,7 @@
 </style>
 </head>
 <body>
+<div class="ambient" aria-hidden="true"><div class="glow"></div><div class="banner" id="bannerBg"></div></div>
 <div class="page">
 
   <header>
@@ -116,6 +126,7 @@
       countdown, dan urusan server sehari-hari. Dipanggil dengan prefix
       <b id="prefixInline">-ai</b>, tanpa ribet.
       <span class="tag" id="tag">HuezaAI#3270</span></p>
+    <p class="lede" id="bio" hidden></p>
     <div class="cta">
       <a class="btn" href="#perubahan">Lihat perubahan terbaru</a>
       <a class="btn ghost" href="https://github.com/mhafizhibrahim/hueza-ai">GitHub</a>
@@ -150,8 +161,8 @@
   <section class="log" id="perubahan">
     <div class="kicker">Changelog</div>
     <h2>Perubahan terbaru.</h2>
-    <p class="intro">Diambil langsung dari commit di GitHub setiap halaman ini
-      dibuka, jadi daftarnya selalu yang paling baru.</p>
+    <p class="intro">Diambil langsung dari commit di GitHub dan diperbarui
+      sendiri tiap beberapa menit, jadi daftarnya selalu yang paling baru.</p>
     <div class="entries" id="commits"><p class="empty">Memuat dari GitHub…</p></div>
   </section>
 
@@ -174,27 +185,98 @@ function ago(iso){
 }
 const esc = t => t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 
-fetch('status.json').then(r=>r.json()).then(st=>{
-  document.getElementById('avatar').src = st.avatarUrl;
-  document.getElementById('brandAvatar').src = st.avatarUrl;
+let startedAt = null;
+function tickUptime(){
+  if(startedAt) document.getElementById('uptime').textContent = ago(startedAt);
+}
+setInterval(tickUptime, 1000);
+
+function hexRgb(hex){
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if(!m) return null;
+  const n = parseInt(m[1], 16);
+  return [n>>16 & 255, n>>8 & 255, n & 255];
+}
+function setAmbient(rgb){
+  if(!rgb) return;
+  const [r,g,b] = rgb;
+  const root = document.documentElement.style;
+  root.setProperty('--amb', r+','+g+','+b);
+  root.setProperty('--amb2', Math.round(r*.35)+','+Math.round(g*.45)+','+Math.round(b*.7));
+  root.setProperty('--accent', 'rgb('+Math.min(255,r+70)+','+Math.min(255,g+70)+','+Math.min(255,b+70)+')');
+}
+// Warna ambient dari avatar yang sedang tampil (canvas); cadangan: aksen
+// yang dihitung bot dan disimpan di status.json.
+let ambientFor = null;
+function ambientFromAvatar(url, fallbackHex){
+  if(ambientFor === url) return;
+  ambientFor = url;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try{
+      const c = document.createElement('canvas'); c.width = c.height = 48;
+      const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 48, 48);
+      const d = ctx.getImageData(0, 0, 48, 48).data;
+      let r=0, g=0, b=0, w=0;
+      for(let i=0;i<d.length;i+=4){
+        const mx = Math.max(d[i],d[i+1],d[i+2]), mn = Math.min(d[i],d[i+1],d[i+2]);
+        const sat = mx - mn;
+        if(sat < 40 || mx < 40) continue;
+        const weight = sat * sat;
+        r += d[i]*weight; g += d[i+1]*weight; b += d[i+2]*weight; w += weight;
+      }
+      if(w) setAmbient([Math.round(r/w), Math.round(g/w), Math.round(b/w)]);
+      else setAmbient(hexRgb(fallbackHex));
+    }catch(_){ setAmbient(hexRgb(fallbackHex)); }
+  };
+  img.onerror = () => setAmbient(hexRgb(fallbackHex));
+  img.src = url;
+}
+
+function renderStatus(st){
+  const avatar = document.getElementById('avatar');
+  if(avatar.src !== st.avatarUrl) avatar.src = st.avatarUrl;
+  const brand = document.getElementById('brandAvatar');
+  if(brand.src !== st.avatarUrl) brand.src = st.avatarUrl;
+  document.title = st.name + ' — status & changelog';
   document.getElementById('tag').textContent = st.tag;
+  const bio = document.getElementById('bio');
+  bio.hidden = !st.bio;
+  if(st.bio) bio.textContent = st.bio;
+  const banner = document.getElementById('bannerBg');
+  if(st.bannerUrl){
+    banner.style.backgroundImage = 'url("' + st.bannerUrl + '")';
+    banner.style.opacity = '1';
+  } else banner.style.opacity = '0';
   const label = {online:'Online',idle:'Idle',dnd:'Sibuk',offline:'Offline'}[st.status] || st.status;
   document.getElementById('status').textContent = label;
   document.getElementById('headline').textContent =
     st.status==='offline' ? 'Sedang istirahat sebentar.' : 'Siap menerima perintah.';
   document.getElementById('dot').className =
     'dot' + (st.status==='online'?' online':st.status==='offline'?' offline':'');
-  document.getElementById('activity').textContent = st.activity;
-  document.getElementById('uptime').textContent = ago(st.startedAt);
+  document.getElementById('activity').textContent = st.activity || '';
+  startedAt = st.startedAt;
+  tickUptime();
   document.getElementById('started').textContent = 'sejak ' + fmtDate(st.startedAt);
   document.getElementById('servers').textContent = st.servers;
   document.getElementById('prefix').textContent = st.prefix;
   document.getElementById('prefixInline').textContent = st.prefix;
   document.getElementById('freshness').textContent =
-    'Angka status di atas adalah cuplikan terakhir yang diterbitkan (' + fmtDate(st.updatedAt) +
-    '), bukan koneksi langsung ke bot, jadi bisa tertinggal sedikit dari keadaan sebenarnya.';
-}).catch(()=>{ document.getElementById('status').textContent = '—'; });
+    'Profil dan status di atas diperbarui otomatis di halaman ini tanpa reload. ' +
+    'Cuplikan terakhir diterbitkan ' + fmtDate(st.updatedAt) +
+    '; bot tidak punya alamat publik, jadi status bisa tertinggal sedikit dari keadaan sebenarnya.';
+  ambientFromAvatar(st.avatarUrl, st.accent);
+}
+function loadStatus(){
+  fetch('status.json?t=' + Date.now(), {cache:'no-store'})
+    .then(r=>r.json()).then(renderStatus)
+    .catch(()=>{});
+}
+loadStatus();
+setInterval(loadStatus, 45000);
 
+function loadCommits(){
 fetch('https://api.github.com/repos/mhafizhibrahim/hueza-ai/commits?per_page=12')
   .then(r=>r.json()).then(list=>{
     const box = document.getElementById('commits');
@@ -217,6 +299,9 @@ fetch('https://api.github.com/repos/mhafizhibrahim/hueza-ai/commits?per_page=12'
     document.getElementById('commits').innerHTML =
       '<p class="empty">Belum bisa memuat dari GitHub. Coba lagi nanti.</p>';
   });
+}
+loadCommits();
+setInterval(loadCommits, 300000);
 </script>
 </body>
 </html>
