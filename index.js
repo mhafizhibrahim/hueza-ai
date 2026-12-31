@@ -21,6 +21,7 @@ const { cariLagu, cariYoutube } = require('./spotify.js');
 const { buatPantauWeb } = require('./pantau-web.js');
 const { screenshotWeb } = require('./browser-web.js');
 const { buatPanelWeb } = require('./panel-web.js');
+const countdown = require('./countdown.js');
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
 
@@ -203,6 +204,18 @@ async function tanganiPesan(message) {
     }
     aiCooldowns.set(userId, Date.now() + 2500); 
     await message.channel.sendTyping();
+
+    // Countdown Tahun Baru 2027, GIF animasi lokal.
+    if (/^(countdown|hitung mundur|tahun baru|menuju 2027)\b/i.test(actualMessage) || /countdown/i.test(actualMessage)) {
+        try {
+            const gif = await countdown.buatGifCountdown();
+            const lampiran = new AttachmentBuilder(gif, { name: 'countdown-2027.gif' });
+            return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder)], files: [lampiran] });
+        } catch (e) {
+            console.log('Gagal countdown:', e.message);
+            return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder).setImage(null)] });
+        }
+    }
 
     // HuezaAI dev (31 Des 2026): Gemini mengenali maksud pesan bebas,
     // biar fitur jalan tanpa kata kunci persis.
