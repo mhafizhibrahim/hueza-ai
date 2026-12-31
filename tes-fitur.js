@@ -3,6 +3,7 @@ const { cariWeb } = require('./cari-web.js');
 const { klasemen } = require('./klasemen.js');
 const countdown = require('./countdown.js');
 const { namaModernChannel } = require('./percantik.js');
+const { deteksiPermintaanLagu } = require('./spotify.js');
 (async () => {
     const hasil = [];
     const tes = async (nama, fn) => { try { const r = await fn(); hasil.push((r ? '✅' : '❌') + ' ' + nama); } catch (e) { hasil.push('❌ ' + nama + ': ' + e.message); } };
@@ -36,5 +37,13 @@ const { namaModernChannel } = require('./percantik.js');
         ];
         return contoh.every(([ch, e]) => namaModernChannel(ch).startsWith(e));
     });
+    await tes('Search lagu ke Spotify, bukan berita', async () =>
+        deteksiPermintaanLagu('search Dahlia - Sadewok') === 'Dahlia Sadewok'
+        && deteksiPermintaanLagu('cari lagu Dahlia Sadewok') === 'Dahlia Sadewok'
+        && deteksiPermintaanLagu('lagu Ambyar Didi Kempot') === 'Ambyar Didi Kempot');
+    await tes('Berita eksplisit bukan permintaan lagu', async () =>
+        deteksiPermintaanLagu('berita lagu viral hari ini') === null
+        && deteksiPermintaanLagu('berita indonesia hari ini') === null
+        && deteksiPermintaanLagu('cari tahu harga emas hari ini') === null);
     console.log(hasil.join('\n'));
 })();

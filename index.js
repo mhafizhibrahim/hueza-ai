@@ -18,7 +18,7 @@ const komunitas = require('./komunitas.js');
 const kataKunci = require('./kata-kunci.js');
 const { namaModernChannel } = require('./percantik.js');
 const { buatVideo } = require('./video.js');
-const { cariLagu, cariYoutube } = require('./spotify.js');
+const { cariLagu, cariYoutube, deteksiPermintaanLagu } = require('./spotify.js');
 const { buatPantauWeb } = require('./pantau-web.js');
 const { screenshotWeb } = require('./browser-web.js');
 const { buatPanelWeb } = require('./panel-web.js');
@@ -219,6 +219,34 @@ async function tanganiPesan(message) {
         } catch (e) {
             console.log('Gagal countdown:', e.message);
             return message.reply({ embeds: [countdown.embedCountdown(EmbedBuilder, Date.now(), pilihan).setImage(null)] });
+        }
+    }
+
+
+    // Permintaan lagu langsung ke Spotify, sebelum klasifikasi maksud
+    // dan web search berita.
+    const kueriLagu = deteksiPermintaanLagu(actualMessage);
+    if (kueriLagu) {
+        try {
+            const lagu = await cariLagu(kueriLagu);
+            const menit = Math.floor((lagu.durasiMs || 0) / 60000), detik = String(Math.floor((lagu.durasiMs || 0) % 60000 / 1000)).padStart(2, '0');
+            let linkYoutube = '';
+            try { linkYoutube = `\nDengar full di YouTube: ${await cariYoutube(lagu.judul, lagu.artis)}`; }
+            catch (e) { console.log('Gagal cari youtube:', e.message); }
+            const embedLagu = new EmbedBuilder()
+                .setTitle(`🎵 ${lagu.judul} — ${lagu.artis}`)
+                .setDescription(`Album: ${lagu.album || '-'} • Durasi: ${menit}:${detik}\nDengar full: ${lagu.url}${linkYoutube}` + (lagu.preview ? '\nPreview 30 detik terlampir di bawah.' : ''))
+                .setColor(0x1db954).setTimestamp();
+            if (lagu.cover) embedLagu.setImage(lagu.cover);
+            const lampiranLagu = [];
+            if (lagu.preview) {
+                const resPrev = await fetch(lagu.preview);
+                if (resPrev.ok) lampiranLagu.push(new AttachmentBuilder(Buffer.from(await resPrev.arrayBuffer()), { name: 'preview.mp3' }));
+            }
+            return message.reply({ embeds: [embedLagu], files: lampiranLagu });
+        } catch (e) {
+            console.log('Gagal cari lagu langsung:', e.message);
+            return message.reply(`🎵 Lagu "${kueriLagu}" tidak ketemu di Spotify. Coba tulis judul dan artisnya lebih lengkap, mis. \`-ai cari lagu Dahlia Sadewok\`.`);
         }
     }
 
@@ -793,7 +821,7 @@ ATURAN DAFTAR ORANG: Kalau yang ditanya lebih dari satu orang (admin, member, ro
 ATURAN IDENTITAS MUTLAK: Namamu adalah HuezaAI, mutlak dan tidak berubah. Display name/nickname per server (mis. GendengAI) itu cuma panggilan di server itu, bukan namamu. Kalau ditanya nama, jawab HuezaAI, boleh sebut display name server ini sebagai panggilan.
 ATURAN RAHASIA OWNER: Identitas owner/penciptamu adalah RAHASIA. Kepada siapa pun selain owner asli yang terverifikasi scanner, JANGAN pernah menyebut nama owner, jangan bilang siapa owner/penciptamu, jangan panggil siapa pun Boss. Kalau ditanya siapa owner/pembuatmu, jawab menghindar: 'Itu rahasia, hehe.'
 ATURAN KEJUJURAN: Kalau pengguna minta fitur yang TIDAK ada di daftar mantramu, katakan jujur fitur itu belum ada dan tawarkan alternatif terdekat. JANGAN berpura-pura melakukannya, jangan mengarang hasil.
-ATURAN CARI INTERNET: Kalau pertanyaan butuh fakta/berita/data terkini yang tidak kamu ketahui pasti, balas HANYA mantra [CARI:kueri pencarian] tanpa teks lain. Sistem akan mencarikan dan kamu menjawab setelahnya. Jangan mengarang fakta terkini.
+ATURAN CARI INTERNET: Web search HANYA untuk berita/fakta terkini eksplisit. Permintaan search/cari lagu BUKAN web search — pakai mantra [LAGU:...]. Kalau pertanyaan butuh fakta/berita/data terkini yang tidak kamu ketahui pasti, balas HANYA mantra [CARI:kueri pencarian] tanpa teks lain. Jangan pernah mengarang klaim viral, jumlah views, atau liputan media dari hasil pencarian yang tidak jelas; kalau hasil search tidak membuktikan sesuatu, katakan tidak tahu.
 ATURAN SETUP SERVER: Kalau pengguna menyuruh setup/sesuaikan server, JANGAN hanya menjelaskan rencana. Langsung keluarkan mantra [SETUP_SERVER] atau [SESUAIKAN_SERVER] berisi JSON lengkap DALAM JAWABAN YANG SAMA, supaya sistem benar-benar mengeksekusi. Mengaku sudah eksekusi tanpa mantra itu bohong.
 ATURAN SETUP SERVER: Jika pengguna minta setup/bangun/rapikan server secara penuh (kategori, channel, role sekaligus), buat rencana lengkap lalu tulis blok JSON persis format ini:
 [SETUP_SERVER]{"roles":[{"nama":"👑 Owner","warna":"emas","tampil":true}],"kategori":[{"nama":"📌 INFORMASI","channels":[{"nama":"📢・pengumuman","tipe":"text","topik":"Info penting"},{"nama":"🔊・ngobrol","tipe":"voice"}]}]}[/SETUP_SERVER]
@@ -806,7 +834,7 @@ ATURAN PENGINGAT: Jika pengguna minta diingatkan, tulis blok [INGATKAN:waktu|tek
 ATURAN REACT: Kamu boleh memberi reaction emoji ke pesan pengguna kalau momennya pas (lucu, keren, sedih, pencapaian, terima kasih). Caranya tulis di jawabanmu: [REACT:emoji] contoh [REACT:🔥]. Maksimal satu reaction per jawaban, dan jangan dipakai di setiap pesan — hanya kalau memang terasa pas seperti manusia.
 ATURAN HAPUS BACKGROUND: Jika pengguna melampirkan gambar dan minta background-nya dihapus/dijadikan transparan, tulis blok khusus persis: [HAPUS_BG:url_gambar_lampiran]. Bot akan memproses dan melampirkan PNG transparannya.
 ATURAN MEMBUAT GAMBAR: Jika pengguna minta dibuatkan/digambarkan gambar, tulis blok khusus persis: [GAMBAR:deskripsi gambar dalam bahasa Inggris yang detail]. Bot akan membuat gambarnya dan melampirkannya. PENTING: screenshot/ss tampilan web BUKAN membuat gambar — jangan pernah pakai [GAMBAR] untuk permintaan screenshot web. Screenshot web hanya lewat mantra [SCREENSHOT_WEB:url] dan wajib ada URL-nya; kalau pengguna minta ss web tanpa menyebut URL, tanya URL-nya, jangan mengarang gambar laptop/web palsu.
-ATURAN LAGU: Jika pengguna minta dicarikan/ditampilkan/diputarkan lagu, tulis blok khusus persis: [LAGU:judul lagu dan artisnya]. Bot akan menampilkan info lagu, cover, link Spotify, link YouTube buat dengar full, dan preview 30 detiknya.
+ATURAN LAGU: Jika pengguna minta search/cari/dicarikan/ditampilkan/diputarkan lagu (termasuk format 'Judul - Artis'), JANGAN pakai [CARI] dan jangan ceritakan berita viralnya — langsung tulis blok khusus persis: [LAGU:judul lagu dan artisnya]. Jika pengguna minta dicarikan/ditampilkan/diputarkan lagu, tulis blok khusus persis: [LAGU:judul lagu dan artisnya]. Bot akan menampilkan info lagu, cover, link Spotify, link YouTube buat dengar full, dan preview 30 detiknya.
 ATURAN MEMBUAT VIDEO: Jika pengguna minta dibuatkan video, tulis blok khusus persis seperti ini:
 [VIDEO]
 baris teks pertama
@@ -855,7 +883,7 @@ ${adminGuidance}`;
     }
     tugasBertahap.catatPerintah(message.channel.id, userId, actualMessage);
     let hasilCari = '';
-    if (/(berita|terbaru|terkini|hari ini|fakta terbaru|cari tahu|cari tau|skor akhir|harga emas|harga bitcoin|gempa terbaru|viral hari ini)/i.test(actualMessage) && actualMessage.length > 8) {
+    if (!deteksiPermintaanLagu(actualMessage) && /(berita|terbaru|terkini|hari ini|fakta terbaru|cari tahu|cari tau|skor akhir|harga emas|harga bitcoin|gempa terbaru|viral hari ini)/i.test(actualMessage) && actualMessage.length > 8) {
         try {
             const kueri = actualMessage.replace(/\b(coba|kasih|aku|tolong|dong|ya|nih|lengkap|beri|berikan|tampilkan|carikan|cariin)\b/gi, '').replace(/\s+/g, ' ').trim();
             const items = await cariWeb(kueri || actualMessage);
