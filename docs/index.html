@@ -3,98 +3,220 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HuezaAI — Status</title>
+<title>HuezaAI — status &amp; changelog</title>
+<meta name="description" content="Status HuezaAI, bot Discord, dan catatan perubahan terbarunya.">
 <style>
-  :root{--bg:#1e1f22;--card:#2b2d31;--card2:#313338;--text:#f2f3f5;--muted:#b5bac1;--accent:#5865f2;--green:#23a55a;--yellow:#f0b232;--red:#f23f43;--border:#1a1b1e}
-  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:"gg sans","Noto Sans",system-ui,sans-serif}
-  .wrap{max-width:860px;margin:0 auto;padding:32px 16px 56px}
-  .hero{background:linear-gradient(135deg,#5865f2,#7b5cf0 55%,#eb459e);border-radius:16px;padding:28px;display:flex;gap:20px;align-items:center;flex-wrap:wrap}
-  .avatar{position:relative;width:96px;height:96px;flex:none}
-  .avatar img{width:96px;height:96px;border-radius:50%;border:4px solid rgba(255,255,255,.35);background:#2b2d31}
-  .dot{position:absolute;right:4px;bottom:4px;width:24px;height:24px;border-radius:50%;border:4px solid #4a4fd8;background:var(--yellow)}
-  .dot.online{background:var(--green)}.dot.offline{background:var(--red)}
-  h1{margin:0;font-size:34px}.tag{opacity:.85;margin-top:2px}
-  .pill{display:inline-block;margin-top:10px;background:rgba(0,0,0,.28);padding:6px 12px;border-radius:999px;font-size:14px}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:18px 0}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:18px}
-  .card .label{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.06em}
-  .card .value{font-size:24px;font-weight:700;margin-top:6px}
-  .card .sub{color:var(--muted);font-size:13px;margin-top:4px}
-  h2{margin:28px 0 12px;font-size:22px}
-  .commit{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:12px;padding:14px 16px;margin-bottom:10px}
-  .commit a{color:var(--text);text-decoration:none;font-weight:600}.commit a:hover{text-decoration:underline}
-  .commit .meta{color:var(--muted);font-size:13px;margin-top:4px}
-  .type{display:inline-block;background:var(--card2);color:#c9cdfb;border-radius:6px;padding:1px 7px;font-size:12px;margin-right:8px;font-family:ui-monospace,monospace}
-  .note{color:var(--muted);font-size:13px;line-height:1.6;margin-top:24px}
-  .note a{color:#00a8fc}
-  @media(max-width:560px){h1{font-size:27px}.hero{padding:20px}}
+  :root{
+    --bg:#070b14; --ink:#f4f7fc; --muted:rgba(226,234,248,.72);
+    --faint:rgba(226,234,248,.48); --rule:rgba(160,190,235,.16);
+    --accent:#4da3ff; --green:#3ddc84; --amber:#f5b83d; --red:#ff6b5e;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;color:var(--ink);background:var(--bg);
+    font:16px/1.55 -apple-system,"Segoe UI",system-ui,sans-serif;
+    overflow-x:hidden}
+  /* backdrop: cahaya biru pekat dari avatar HuezaAI, bukan gradien generik */
+  body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+    background:
+      radial-gradient(900px 620px at 28% 8%, rgba(38,110,220,.55), transparent 62%),
+      radial-gradient(760px 560px at 88% 30%, rgba(10,60,140,.5), transparent 65%),
+      radial-gradient(1000px 700px at 50% 115%, rgba(8,34,84,.65), transparent 70%),
+      linear-gradient(180deg,#0a1224 0%,#070b14 55%,#05080f 100%)}
+  ::selection{background:var(--accent);color:#04101f}
+  a{color:inherit}
+  .page{max-width:1080px;margin:0 auto;padding:0 24px 80px}
+
+  header{display:flex;justify-content:space-between;align-items:center;gap:16px;
+    padding:22px 0;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;
+    letter-spacing:-.01em;text-decoration:none}
+  .brand img{width:30px;height:30px;border-radius:8px;display:block}
+  header nav{display:flex;gap:26px;align-items:center;font-size:14.5px;color:var(--muted)}
+  header nav a{text-decoration:none}
+  header nav a:hover{color:var(--ink)}
+  .btn{display:inline-block;background:#fff;color:#0a1224;font-weight:600;
+    padding:10px 20px;border-radius:999px;text-decoration:none;font-size:14.5px}
+  .btn:hover{background:#dbe9ff}
+  .btn.ghost{background:rgba(255,255,255,.06);color:var(--ink);
+    border:1px solid rgba(255,255,255,.22)}
+  .btn.ghost:hover{background:rgba(255,255,255,.12)}
+
+  .hero{text-align:center;padding:72px 0 30px}
+  .hero img{width:88px;height:88px;border-radius:22px;
+    box-shadow:0 18px 50px rgba(20,90,200,.45)}
+  h1{margin:26px 0 0;font-size:clamp(54px,10vw,104px);line-height:.98;
+    font-weight:800;letter-spacing:-.035em}
+  h1 .dim{display:block;color:rgba(226,234,248,.38)}
+  .lede{margin:26px auto 0;max-width:36em;color:var(--muted);font-size:18px}
+  .lede .tag{color:var(--faint);font-size:14px}
+  .cta{margin-top:32px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .cta .btn{padding:14px 28px;font-size:15.5px}
+  .fineprint{margin-top:18px;color:var(--faint);font-size:13.5px}
+
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;
+    margin:64px 0 10px;text-align:center}
+  @media(max-width:720px){.stats{grid-template-columns:repeat(2,1fr)}}
+  .stat .num{font-size:clamp(30px,5vw,44px);font-weight:800;letter-spacing:-.03em;
+    line-height:1.05}
+  .stat .num .dot{display:inline-block;width:11px;height:11px;border-radius:50%;
+    background:var(--amber);margin-right:10px;vertical-align:4px}
+  .stat .num .dot.online{background:var(--green)}
+  .stat .num .dot.offline{background:var(--red)}
+  .stat .lbl{color:var(--muted);font-size:14px;margin-top:6px}
+  .stat .sub{color:var(--faint);font-size:12.5px;margin-top:2px}
+  .freshness{text-align:center;color:var(--faint);font-size:13px;
+    max-width:44em;margin:26px auto 0;line-height:1.65}
+
+  .log{margin-top:88px}
+  .log .kicker{color:var(--accent);font-size:13px;font-weight:600;
+    letter-spacing:.14em;text-transform:uppercase;text-align:center}
+  .log h2{margin:10px 0 8px;text-align:center;
+    font-size:clamp(32px,5.5vw,48px);font-weight:800;letter-spacing:-.03em}
+  .log .intro{text-align:center;color:var(--muted);margin:0 auto 40px;max-width:34em}
+  .entries{max-width:780px;margin:0 auto}
+  .entry{display:grid;grid-template-columns:104px 1fr;gap:22px;
+    padding:17px 4px;border-bottom:1px solid var(--rule)}
+  .entry:first-child{border-top:1px solid var(--rule)}
+  @media(max-width:540px){.entry{grid-template-columns:1fr;gap:3px}}
+  .when{color:var(--faint);font-size:13.5px;padding-top:3px;white-space:nowrap}
+  .what a{font-size:17px;font-weight:600;text-decoration:none;letter-spacing:-.01em}
+  .what a:hover{color:var(--accent)}
+  .what .kind{display:inline-block;font-size:11.5px;font-weight:700;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--accent);border:1px solid rgba(77,163,255,.4);
+    border-radius:999px;padding:2px 9px;margin-right:10px;vertical-align:2px}
+  .what .sha{color:var(--faint);font-size:12.5px;margin-top:4px;
+    font-family:ui-monospace,Consolas,monospace}
+  .empty{color:var(--muted);text-align:center;padding:24px 0;
+    border-top:1px solid var(--rule)}
+
+  footer{margin-top:88px;padding-top:22px;border-top:1px solid var(--rule);
+    display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+    color:var(--faint);font-size:13.5px}
+  footer a{color:var(--muted);text-decoration:none}
+  footer a:hover{color:var(--ink)}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="hero">
-    <div class="avatar"><img id="avatar" alt="Avatar HuezaAI"><span class="dot" id="dot"></span></div>
-    <div>
-      <h1 id="name">HuezaAI</h1>
-      <div class="tag" id="tag">HuezaAI#3270</div>
-      <span class="pill" id="statusPill">Memuat status…</span>
+<div class="page">
+
+  <header>
+    <a class="brand" href="#"><img id="brandAvatar" alt="">HuezaAI</a>
+    <nav>
+      <a href="#keadaan">Status</a>
+      <a href="#perubahan">Perubahan</a>
+      <a class="btn" href="https://github.com/mhafizhibrahim/hueza-ai">Kode sumber</a>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <img id="avatar" alt="Avatar HuezaAI">
+    <h1>HuezaAI.<span class="dim" id="headline">Siap menerima perintah.</span></h1>
+    <p class="lede">Bot Discord untuk server kecil: AI, musik, cuaca dan gempa BMKG,
+      countdown, dan urusan server sehari-hari. Dipanggil dengan prefix
+      <b id="prefixInline">-ai</b>, tanpa ribet.
+      <span class="tag" id="tag">HuezaAI#3270</span></p>
+    <div class="cta">
+      <a class="btn" href="#perubahan">Lihat perubahan terbaru</a>
+      <a class="btn ghost" href="https://github.com/mhafizhibrahim/hueza-ai">GitHub</a>
     </div>
-  </div>
+    <p class="fineprint">Gratis dipakai · Kode sumber terbuka · Dirawat sendiri, pelan-pelan</p>
+  </section>
 
-  <div class="grid">
-    <div class="card"><div class="label">Status</div><div class="value" id="status">—</div><div class="sub" id="activity">—</div></div>
-    <div class="card"><div class="label">Uptime sesi ini</div><div class="value" id="uptime">—</div><div class="sub" id="started">—</div></div>
-    <div class="card"><div class="label">Server</div><div class="value" id="servers">—</div><div class="sub">server yang memakai HuezaAI</div></div>
-    <div class="card"><div class="label">Prefix</div><div class="value" id="prefix">-ai</div><div class="sub">contoh: -ai countdown</div></div>
-  </div>
+  <section class="stats" id="keadaan">
+    <div class="stat">
+      <div class="num"><span class="dot" id="dot"></span><span id="status">…</span></div>
+      <div class="lbl">status bot</div>
+      <div class="sub" id="activity"></div>
+    </div>
+    <div class="stat">
+      <div class="num" id="uptime">—</div>
+      <div class="lbl">nyala sesi ini</div>
+      <div class="sub" id="started"></div>
+    </div>
+    <div class="stat">
+      <div class="num" id="servers">—</div>
+      <div class="lbl">server</div>
+      <div class="sub">yang memakai HuezaAI</div>
+    </div>
+    <div class="stat">
+      <div class="num" id="prefix">-ai</div>
+      <div class="lbl">prefix perintah</div>
+      <div class="sub">contoh: -ai countdown</div>
+    </div>
+  </section>
+  <p class="freshness" id="freshness"></p>
 
-  <h2>✨ Fitur Terbaru</h2>
-  <div id="commits"><div class="commit">Memuat dari GitHub…</div></div>
+  <section class="log" id="perubahan">
+    <div class="kicker">Changelog</div>
+    <h2>Perubahan terbaru.</h2>
+    <p class="intro">Diambil langsung dari commit di GitHub setiap halaman ini
+      dibuka, jadi daftarnya selalu yang paling baru.</p>
+    <div class="entries" id="commits"><p class="empty">Memuat dari GitHub…</p></div>
+  </section>
 
-  <p class="note" id="freshness"></p>
-  <p class="note">Kode sumber: <a href="https://github.com/mhafizhibrahim/hueza-ai">github.com/mhafizhibrahim/hueza-ai</a></p>
+  <footer>
+    <span>HuezaAI — dibuat dan dirawat sendiri.</span>
+    <a href="https://github.com/mhafizhibrahim/hueza-ai/commits/main">Semua perubahan di GitHub</a>
+  </footer>
+
 </div>
 <script>
-const fmtDate = iso => new Date(iso).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}) + ' WIB';
+const fmtDate = iso => new Date(iso).toLocaleString('id-ID',
+  {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'}) + ' WIB';
+const fmtShort = iso => new Date(iso).toLocaleDateString('id-ID',
+  {day:'numeric',month:'short',timeZone:'Asia/Jakarta'});
 function ago(iso){
   const s = Math.max(0,(Date.now()-new Date(iso))/1000);
-  if(s<3600) return Math.floor(s/60)+' menit';
-  if(s<86400) return Math.floor(s/3600)+' jam '+Math.floor(s%3600/60)+' menit';
-  return Math.floor(s/86400)+' hari '+Math.floor(s%86400/3600)+' jam';
+  if(s<3600) return Math.floor(s/60)+' mnt';
+  if(s<86400) return Math.floor(s/3600)+' jam';
+  return Math.floor(s/86400)+' hari';
 }
+const esc = t => t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+
 fetch('status.json').then(r=>r.json()).then(st=>{
   document.getElementById('avatar').src = st.avatarUrl;
-  document.getElementById('name').textContent = st.name;
+  document.getElementById('brandAvatar').src = st.avatarUrl;
   document.getElementById('tag').textContent = st.tag;
-  const label = {online:'🟢 Online',idle:'🌙 Idle — siap menerima perintah',dnd:'⛔ Do Not Disturb',offline:'🔴 Offline'}[st.status] || st.status;
-  document.getElementById('statusPill').textContent = label;
-  document.getElementById('status').textContent = label.replace(/^\S+\s/,'');
-  document.getElementById('dot').className = 'dot' + (st.status==='online'?' online':st.status==='offline'?' offline':'');
-  document.getElementById('activity').textContent = '🎧 ' + st.activity;
+  const label = {online:'Online',idle:'Idle',dnd:'Sibuk',offline:'Offline'}[st.status] || st.status;
+  document.getElementById('status').textContent = label;
+  document.getElementById('headline').textContent =
+    st.status==='offline' ? 'Sedang istirahat sebentar.' : 'Siap menerima perintah.';
+  document.getElementById('dot').className =
+    'dot' + (st.status==='online'?' online':st.status==='offline'?' offline':'');
+  document.getElementById('activity').textContent = st.activity;
   document.getElementById('uptime').textContent = ago(st.startedAt);
   document.getElementById('started').textContent = 'sejak ' + fmtDate(st.startedAt);
   document.getElementById('servers').textContent = st.servers;
   document.getElementById('prefix').textContent = st.prefix;
+  document.getElementById('prefixInline').textContent = st.prefix;
   document.getElementById('freshness').textContent =
-    'Status di atas adalah cuplikan terakhir yang diterbitkan (' + fmtDate(st.updatedAt) +
-    '), bukan koneksi langsung ke bot — jadi bisa tertinggal beberapa saat dari kondisi sebenarnya. ' +
-    'Daftar fitur terbaru di bawah diambil langsung dari GitHub setiap halaman dibuka.';
-}).catch(()=>{ document.getElementById('statusPill').textContent='Status tidak tersedia'; });
+    'Angka status di atas adalah cuplikan terakhir yang diterbitkan (' + fmtDate(st.updatedAt) +
+    '), bukan koneksi langsung ke bot, jadi bisa tertinggal sedikit dari keadaan sebenarnya.';
+}).catch(()=>{ document.getElementById('status').textContent = '—'; });
 
-fetch('https://api.github.com/repos/mhafizhibrahim/hueza-ai/commits?per_page=10')
+fetch('https://api.github.com/repos/mhafizhibrahim/hueza-ai/commits?per_page=12')
   .then(r=>r.json()).then(list=>{
     const box = document.getElementById('commits');
-    if(!Array.isArray(list)){ box.innerHTML='<div class="commit">Tidak bisa memuat dari GitHub saat ini.</div>'; return; }
+    if(!Array.isArray(list) || !list.length){
+      box.innerHTML = '<p class="empty">Belum bisa memuat dari GitHub. Coba lagi nanti.</p>';
+      return;
+    }
     box.innerHTML = list.map(c=>{
       const msg = c.commit.message.split('\n')[0];
       const m = msg.match(/^(\w+)(\([^)]*\))?:\s*(.*)$/);
-      const type = m ? m[1] : 'commit';
+      const kind = m ? m[1] : 'commit';
       const text = m ? m[3] : msg;
-      return '<div class="commit"><span class="type">'+type+'</span><a href="'+c.html_url+'">'+
-        text.replace(/</g,'&lt;')+'</a><div class="meta">'+fmtDate(c.commit.author.date)+
-        ' • <code>'+c.sha.slice(0,7)+'</code></div></div>';
+      return '<article class="entry"><div class="when">' + fmtShort(c.commit.author.date) +
+        '</div><div class="what"><span class="kind">' + esc(kind) + '</span>' +
+        '<a href="' + c.html_url + '">' + esc(text) + '</a>' +
+        '<div class="sha">' + c.sha.slice(0,7) + ' · ' + fmtDate(c.commit.author.date) +
+        '</div></div></article>';
     }).join('');
-  }).catch(()=>{ document.getElementById('commits').innerHTML='<div class="commit">Tidak bisa memuat dari GitHub saat ini.</div>'; });
+  }).catch(()=>{
+    document.getElementById('commits').innerHTML =
+      '<p class="empty">Belum bisa memuat dari GitHub. Coba lagi nanti.</p>';
+  });
 </script>
 </body>
 </html>
