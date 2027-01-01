@@ -1170,7 +1170,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         terbaru: transkrip.terbaru,
         rantaiReply,
     });
-    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId))}${teksTugas}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${konteksReply}${hasilCari}\nAI:`;
+    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId, message.guild ? message.guild.id : 'dm'))}${teksTugas}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${konteksReply}${hasilCari}\nAI:`;
 
     try {
         // Mode hybrid dengan batas tunggu: Flash maksimal 8 detik, lewat
@@ -1228,7 +1228,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         }
 
         ans = ans.replace(/\[TAHAP_SELESAI:(\d+)\]/g, (m, n) => { tugasBertahap.tandaiSelesai(message.channel.id, parseInt(n)); return ''; }).trim();
-        ans = ans.replace(/\[INGAT:([^\]]+)\]/g, (m, fakta) => { if (penjagaOwner.faktaBolehDisimpan(fakta)) profilUser.tambahFakta(userId, isAbsoluteOwner ? '' : message.author.username, fakta); return ''; }).trim();
+        ans = ans.replace(/\[INGAT:([^\]]+)\]/g, (m, fakta) => { if (penjagaOwner.faktaBolehDisimpan(fakta)) profilUser.tambahFakta(userId, isAbsoluteOwner ? '' : message.author.username, fakta, message.guild ? message.guild.id : 'dm'); return ''; }).trim();
 
         const parseId = s => s ? s.replace(/[^0-9]/g, '') : '';
         const getG = async (id) => { return await client.guilds.fetch(id).catch(()=>null); };

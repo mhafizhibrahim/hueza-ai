@@ -586,5 +586,21 @@ const videoLirik = require('./video.js');
         const r3 = await kompresGambar(Buffer.from('bukan gambar'), 'x.png');
         return !r1.dikompres && r1.buffer === kecil && !r2.dikompres && !r3.dikompres;
     });
+    await tes('Profil per server: fakta guild A tidak bocor ke guild B/DM', async () => {
+        let profil;
+        try { profil = require('../profil.js'); } catch (_) { return true; } // salinan publik tanpa profil.js bersama
+        const uid = 'tes-profil-scope';
+        profil.hapusProfil(uid);
+        profil.tambahFakta(uid, 'Tes', 'setup server Null untuk komunitas gaming', 'guild-A');
+        profil.tambahFakta(uid, 'Tes', 'suka kopi di server B', 'guild-B');
+        const teksA = profil.teksProfil(uid, 'guild-A');
+        const teksB = profil.teksProfil(uid, 'guild-B');
+        const teksDm = profil.teksProfil(uid, 'dm');
+        const ok = teksA.includes('server Null') && !teksA.includes('kopi')
+            && teksB.includes('kopi') && !teksB.includes('server Null')
+            && !teksDm.includes('server Null') && !teksDm.includes('kopi');
+        profil.hapusProfil(uid);
+        return ok && !profil.teksProfil(uid, 'guild-A');
+    });
     console.log(hasil.join('\n'));
 })();
