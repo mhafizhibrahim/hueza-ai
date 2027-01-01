@@ -9,6 +9,7 @@ const { buatPenyimpanVoice } = require('../voice-persist.js');
 const sharp = require('sharp');
 const tugasBertahap = require('./tugas.js');
 const pengingat = require('./pengingat.js');
+const rencanaModul = require('./rencana.js');
 const { buatSuara } = require('./suara.js');
 const { setupServer, sesuaikanServer } = require('./setup-server.js');
 const { cariWeb } = require('./cari-web.js');
@@ -357,6 +358,35 @@ async function tanganiPesanInti(message) {
     aiCooldowns.set(userId, Date.now() + 2500);
     await message.channel.sendTyping().catch(() => {});
     message.__timerTyping = setInterval(() => { message.channel.sendTyping().catch(() => {}); }, 8000);
+
+    // HuezaAI dev (1 Jan 2027): ingatan janji/rencana per user per server
+    // (DM scope sendiri). Daftar/hapus deterministik; rencana bertanggal
+    // jelas dari obrolan disimpan dan diingatkan otomatis.
+    const scopeRencana = message.guild ? message.guild.id : 'dm';
+    let rencanaInfo = '';
+    if (/^(daftar|lihat|cek)\s+(rencana|jadwal|janji)(ku| saya)?\b/i.test(actualMessage) || /^rencanaku\b/i.test(actualMessage)) {
+        clearInterval(message.__timerTyping);
+        const daftar = rencanaModul.daftarRencana(userId, scopeRencana);
+        if (!daftar.length) return message.reply('📌 Kamu belum punya rencana tersimpan di sini. Cerita aja mis. "besok jam 7 aku ujian", nanti kuingatkan.');
+        const baris = daftar.map((r, i) => `${i + 1}. **${r.teks}** — ${rencanaModul.formatWaktu(r.waktuMs)}`);
+        return message.reply(`📌 Rencanamu di sini:\n${baris.join('\n')}\nHapus pakai: \`-ai hapus rencana <nomor>\``);
+    }
+    const mHapusRencana = actualMessage.match(/^hapus\s+rencana\s+(\d+)\b/i);
+    if (mHapusRencana) {
+        clearInterval(message.__timerTyping);
+        const terhapus = rencanaModul.hapusRencana(userId, scopeRencana, parseInt(mHapusRencana[1], 10));
+        return message.reply(terhapus ? `🗑️ Rencana dihapus: **${terhapus.teks}**` : '📌 Nomor rencananya nggak ketemu. Cek pakai `-ai daftar rencanaku`.');
+    }
+    try {
+        const terdeteksi = rencanaModul.parseRencana(actualMessage);
+        if (terdeteksi) {
+            const tersimpan = rencanaModul.tambahRencana({ userId, scope: scopeRencana, channelId: message.channel.id, ...terdeteksi });
+            if (tersimpan) {
+                console.log('Rencana tersimpan:', rencanaModul.formatWaktu(tersimpan.waktuMs), tersimpan.teks.slice(0, 60));
+                rencanaInfo = `\n[SISTEM]: Rencana pengguna di atas sudah tersimpan dan akan diingatkan otomatis (${rencanaModul.formatWaktu(tersimpan.waktuMs)}). Sebutkan singkat di balasanmu bahwa rencananya dicatat dan akan diingatkan.`;
+            }
+        }
+    } catch (e) { console.log('Deteksi rencana gagal:', e.message); }
 
     // HuezaAI dev (31 Des 2026): konteks percakapan channel ini. 40 pesan
     // terakhir dibaca (tanpa AI): 14 terbaru utuh, yang lama jadi bahan
@@ -1256,7 +1286,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         terbaru: transkrip.terbaru,
         rantaiReply,
     });
-    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId, message.guild ? message.guild.id : 'dm'))}${teksTugas}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${konteksReply}${hasilCari}\nAI:`;
+    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId, message.guild ? message.guild.id : 'dm'))}${teksTugas}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${rencanaInfo}${konteksReply}${hasilCari}\nAI:`;
 
     let pengalir = null;
     try {
@@ -1674,6 +1704,7 @@ client.once('clientReady', async () => {
     await client.voicePersist.pulihkan();
     pantauWeb.mulai();
     pengingat.mulai(client);
+    rencanaModul.mulaiPengingatRencana(client);
     client.guilds.cache.forEach(guild => guild.members.fetch().catch(console.error));
     // Status/activity diatur panel-web (profil tersimpan); tanpa status = tanpa titik status.
 });
