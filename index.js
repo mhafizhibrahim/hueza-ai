@@ -32,7 +32,8 @@ const penjagaOwner = buatPenjagaOwner({ ownerId: config.ownerId, alias: config.o
 const konteksModul = require('./konteks.js');
 const penyimpanKonteks = konteksModul.buatPenyimpanKonteks({ file: path.join(__dirname, 'konteks.json'), penjaga: penjagaOwner });
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
-const { tanyaNvidia, adaKeyNvidia } = require('./nvidia.js');
+const { tanyaNvidia, adaKeyNvidia, bacaStreamSSE } = require('./nvidia.js');
+const mengalir = require('./mengalir.js');
 const { buatPromptSistem } = require('./prompt.js');
 const kesehatan = require('./kesehatan.js');
 
@@ -116,17 +117,24 @@ function bacaKeyGroq() {
     }
     return cacheKeyGroq.nilai;
 }
-async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000) {
+async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000, onParsial = null) {
     const key = bacaKeyGroq();
     if (!key) throw new Error('key kosong');
+    const body = { model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, temperature: 0.8 };
+    if (onParsial) body.stream = true;
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, temperature: 0.8 }),
+        body: JSON.stringify(body),
         // Abort beneran (dulu Promise.race: request tetap jalan di latar).
         signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error('Groq HTTP ' + res.status);
+    if (onParsial && res.body && /text\/event-stream/.test(res.headers.get('content-type') || '')) {
+        const teks = await bacaStreamSSE(res, onParsial);
+        if (!teks.trim()) throw new Error('Groq jawaban kosong');
+        return teks;
+    }
     const data = await res.json();
     return data.choices[0].message.content;
 }
@@ -134,17 +142,83 @@ async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000) {
 // HuezaAI dev (31 Des 2026): rantai otak teks NVIDIA (utama, bila key sudah
 // diisi lewat panel) -> Groq -> (pemanggil jatuh ke Gemini). Tanpa key
 // NVIDIA, perilaku persis seperti sebelumnya.
-async function tanyaOtakTeks(prompt, maxTokens, modeSuruh) {
+async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null) {
     if (adaKeyNvidia(config)) {
         try {
             // Batas tunggu pendek (1 Jan 2027, dari data log: median
             // NVIDIA 1,2 dtk): obrolan 5 detik, perintah aksi 15 detik.
             // Lewat itu langsung Groq, jawaban tidak boleh menggantung.
-            return await tanyaNvidia(prompt, maxTokens, { config, timeoutMs: modeSuruh ? 15000 : 5000 });
+            return await tanyaNvidia(prompt, maxTokens, { config, timeoutMs: modeSuruh ? 15000 : 5000, onParsial });
         } catch (e) { console.log('NVIDIA gagal, jatuh ke Groq:', e.message); kesehatan.catatError('nvidia', e); }
     }
-    const teks = await tanyaGroq(prompt, maxTokens, modeSuruh ? 15000 : 10000);
+    const teks = await tanyaGroq(prompt, maxTokens, modeSuruh ? 15000 : 10000, onParsial);
     return { text: teks, model: 'groq-gpt-oss-120b' };
+}
+
+// Jawaban mengalir (1 Jan 2027): tampilkan teks yang tumbuh di embed
+// yang sama dengan jawaban final. Aturan aman:
+// - pesan parsial baru dibuat setelah teks aman >=300 karakter
+//   (jawaban pendek/[CARI:...] tidak pernah kedip tampil);
+// - edit maksimal 1x per 1,2 detik dan hanya kalau tumbuh >=80 char;
+// - teks parsial disaring mantra + kerahasiaan sebelum tampil;
+// - final selalu teks utuh persis seperti sebelumnya; kalau edit
+//   gagal, pemanggil fallback kirim biasa (jawaban tidak hilang).
+function buatPengalir(message) {
+    let pesan = null;
+    let terakhirEdit = 0;
+    let teksTampil = '';
+    let pending = null;
+    let timer = null;
+    let selesai = false;
+    const embedParsial = (teks) => new EmbedBuilder().setColor('#2b2d31')
+        .setAuthor({ name: 'Hueza AI', iconURL: client.user.displayAvatarURL() })
+        .setDescription(mengalir.tampilanParsial(teks).slice(0, 4096))
+        .setFooter({ text: 'AI Mode' }).setTimestamp();
+    async function tampilkan(teks) {
+        if (selesai) return;
+        try {
+            if (!pesan) {
+                pesan = await message.reply({ embeds: [embedParsial(teks)] });
+            } else {
+                await pesan.edit({ embeds: [embedParsial(teks)] });
+            }
+            teksTampil = teks;
+            terakhirEdit = Date.now();
+        } catch (e) {
+            // Edit/kirim parsial gagal: matikan pengalir, final dikirim
+            // biasa oleh pemanggil. Pesan parsial yang terlanjur ada
+            // dibiarkan; final tetap datang (tidak hilang).
+            console.log('Pengalir gagal, fallback kirim biasa:', e.message);
+            selesai = true;
+            if (timer) { clearTimeout(timer); timer = null; }
+        }
+    }
+    return {
+        get pesan() { return pesan; },
+        // Dipanggil provider tiap potongan token (teks kumulatif mentah).
+        terima(teksMentah) {
+            if (selesai) return;
+            const aman = penjagaOwner.saringTeks(mengalir.saringParsial(teksMentah)).trim();
+            if (aman.length < 300) return;
+            if (aman.length - teksTampil.length < 80 && pesan) return;
+            pending = aman;
+            const jeda = 1200 - (Date.now() - terakhirEdit);
+            if (!pesan || jeda <= 0) {
+                const t = pending; pending = null;
+                tampilkan(t);
+            } else if (!timer) {
+                timer = setTimeout(() => {
+                    timer = null;
+                    if (pending && !selesai) { const t = pending; pending = null; tampilkan(t); }
+                }, jeda);
+            }
+        },
+        berhenti() {
+            selesai = true;
+            if (timer) { clearTimeout(timer); timer = null; }
+            pending = null;
+        },
+    };
 }
 
 
@@ -172,7 +246,18 @@ function bacaAntispam() {
     return cacheAntispam.data;
 }
 
+// Pembungkus: typing indicator diperbarui tiap 8 detik selama pesan
+// diproses (Discord mematikannya setelah ~10 detik), dan selalu
+// berhenti saat handler selesai — termasuk semua jalur return.
 async function tanganiPesan(message) {
+    try {
+        return await tanganiPesanInti(message);
+    } finally {
+        if (message.__timerTyping) { clearInterval(message.__timerTyping); message.__timerTyping = null; }
+    }
+}
+
+async function tanganiPesanInti(message) {
     if (message.author.bot) return;
     if (message.guild && !message.__dariWeb) {
         try {
@@ -269,8 +354,9 @@ async function tanganiPesan(message) {
     if (!message.__dariWeb && aiCooldowns.has(userId) && Date.now() < aiCooldowns.get(userId)) {
         return message.reply({ content: `⏳ Mohon tunggu sebentar sebelum mengirim pesan lagi.` });
     }
-    aiCooldowns.set(userId, Date.now() + 2500); 
-    await message.channel.sendTyping();
+    aiCooldowns.set(userId, Date.now() + 2500);
+    await message.channel.sendTyping().catch(() => {});
+    message.__timerTyping = setInterval(() => { message.channel.sendTyping().catch(() => {}); }, 8000);
 
     // HuezaAI dev (31 Des 2026): konteks percakapan channel ini. 40 pesan
     // terakhir dibaca (tanpa AI): 14 terbaru utuh, yang lama jadi bahan
@@ -1172,14 +1258,19 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
     });
     const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId, message.guild ? message.guild.id : 'dm'))}${teksTugas}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${konteksReply}${hasilCari}\nAI:`;
 
+    let pengalir = null;
     try {
         // Mode hybrid dengan batas tunggu: Flash maksimal 8 detik, lewat
         // itu langsung jatuh ke Flash-Lite tanpa menunggu error.
         const mulaiAI = Date.now();
         let response, modelDipakai = 'gemini-3.5-flash-lite';
+        // Mengalir hanya untuk obrolan teks biasa: mode aksi (mantra
+        // server) dan pesan suara perilakunya tidak diubah sama sekali.
+        pengalir = (!modeSuruh && !bagianAudio) ? buatPengalir(message) : null;
+        const onParsial = pengalir ? (teks) => pengalir.terima(teks) : null;
         if (!bagianAudio) {
             try {
-                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : 450, modeSuruh);
+                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : 450, modeSuruh, onParsial);
                 response = { text: hasilOtak.text };
                 modelDipakai = hasilOtak.model;
             } catch (e) { console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message); }
@@ -1212,7 +1303,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                     // Prompt jawab-dari-sumber dibuat ringkas, tidak
                     // mengulang seluruh prompt sistem + konteks.
                     const prompt2 = 'Kamu HuezaAI. Jawab pertanyaan pengguna HANYA dari sumber browsing ini, bahasa Indonesia santai dan singkat, sebutkan nomor sumber [1] dan linknya. Kalau sumber tidak membuktikan, katakan tidak tahu. JANGAN keluarkan mantra CARI lagi.\n\nPertanyaan: ' + actualMessage + formatSumber(jelajah);
-                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : 450, modeSuruh); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
+                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : 450, modeSuruh, onParsial); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
                     catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } }); }
                 }
             } catch (e) { console.log('Cari atas permintaan AI gagal:', e.message); }
@@ -1521,11 +1612,57 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             } catch (e) { console.log('Gagal hapus background:', e.message); ans += '\n(Maaf, background-nya gagal dihapus.)'; }
         }
         embedAI.setDescription(ans.slice(0, 4096));
-        await message.reply({ embeds: [embedAI], files: lampiranFile });
+        // Kirim final: kalau pengalir sudah menampilkan parsial, edit
+        // pesan yang sama jadi final utuh (lampiran menyusul sebagai
+        // pesan terpisah hanya bila ada). Kalau belum tampil dan
+        // jawabannya layak, simulasi progresif singkat dari teks
+        // final (provider non-streaming, mis. Gemini fallback).
+        // Selain itu persis perilaku lama: satu reply embed + file.
+        if (pengalir) pengalir.berhenti();
+        const adaGambarEmbed = !!(showIcon && !isDM && message.guild && message.guild.iconURL());
+        if (pengalir && pengalir.pesan) {
+            try {
+                await pengalir.pesan.edit({ embeds: [embedAI] });
+                if (lampiranFile.length) await message.channel.send({ files: lampiranFile });
+            } catch (e) {
+                console.log('Edit final pengalir gagal, kirim biasa:', e.message);
+                await message.reply({ embeds: [embedAI], files: lampiranFile });
+            }
+        } else if (mengalir.layakProgresif(ans, { adaLampiran: lampiranFile.length > 0, adaGambarEmbed })) {
+            const langkah = mengalir.rencanaLangkah(ans);
+            let pesanProgresif = null;
+            try {
+                for (const potongan of langkah) {
+                    const embedLangkah = new EmbedBuilder().setColor('#2b2d31')
+                        .setAuthor({ name: 'Hueza AI', iconURL: client.user.displayAvatarURL() })
+                        .setDescription(mengalir.tampilanParsial(potongan).slice(0, 4096))
+                        .setFooter({ text: 'AI Mode' }).setTimestamp();
+                    if (!pesanProgresif) pesanProgresif = await message.reply({ embeds: [embedLangkah] });
+                    else await pesanProgresif.edit({ embeds: [embedLangkah] });
+                    await new Promise(r => setTimeout(r, 1000));
+                }
+                if (pesanProgresif) await pesanProgresif.edit({ embeds: [embedAI] });
+                else await message.reply({ embeds: [embedAI], files: lampiranFile });
+            } catch (e) {
+                console.log('Progresif gagal, kirim final biasa:', e.message);
+                if (pesanProgresif) {
+                    try { await pesanProgresif.edit({ embeds: [embedAI] }); }
+                    catch (_) { await message.reply({ embeds: [embedAI], files: lampiranFile }); }
+                } else await message.reply({ embeds: [embedAI], files: lampiranFile });
+            }
+        } else {
+            await message.reply({ embeds: [embedAI], files: lampiranFile });
+        }
     } catch (error) {
         console.log('AI gagal total:', error.message);
         kesehatan.catatError('ai-total', error);
-        await message.reply({ content: `Terjadi kendala dalam memproses pemikiran saya.` }).catch(() => {});
+        if (pengalir) pengalir.berhenti();
+        if (pengalir && pengalir.pesan) {
+            await pengalir.pesan.edit({ content: 'Terjadi kendala dalam memproses pemikiran saya.', embeds: [] })
+                .catch(() => message.reply({ content: 'Terjadi kendala dalam memproses pemikiran saya.' }).catch(() => {}));
+        } else {
+            await message.reply({ content: `Terjadi kendala dalam memproses pemikiran saya.` }).catch(() => {});
+        }
     }
 }
 client.on('messageCreate', (message) => { tanganiPesan(message).catch(e => { console.log('tanganiPesan gagal:', e.message); kesehatan.catatError('tanganiPesan', e); }); });
