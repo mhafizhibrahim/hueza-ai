@@ -1456,6 +1456,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
     const teksTugas = tugasBertahap.teksUntukPrompt(message.channel.id);
     const sifatBot = buatPromptSistem({
         intent, modeSuruh, isDM, isAbsoluteOwner,
+        modeUnc: mintaUnc,
         pesan: actualMessage,
         adaLampiran: message.attachments.size > 0,
         adaPesanSuara,

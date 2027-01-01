@@ -977,7 +977,10 @@ const videoLirik = require('./video.js');
             && u.MODEL_UNC_UTAMA === 'z-ai/glm-5.4-uncensored'
             && u.namaModelSingkat(u.MODEL_UNC_CADANGAN).includes('Qwen')
             && !u.teksJatahHabis().includes('kujawab pakai Hueza Flash dulu')
-            && u.teksGagal().includes('nggak kujawab pakai model lain diam-diam');
+            && u.teksGagal().includes('nggak kujawab pakai model lain diam-diam')
+            && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('MODE UNC AKTIF')
+            && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('rahasia owner')
+            && !require('./prompt.js').buatPromptSistem({ pesan: 'halo' }).includes('MODE UNC AKTIF');
     });
     console.log(hasil.join('\n'));
 })();

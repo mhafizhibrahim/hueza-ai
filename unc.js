@@ -148,7 +148,7 @@ function teksBantuan(sisaJatah, tanpaBatas) {
     return `🔓 **${NAMA_UNC}** itu mode uncensored-ku: jawaban langsung dari model uncensored Inferway (${namaModelSingkat(MODEL_UNC_UTAMA)}), bukan jalur cadangan.\n` +
         `Nyalakan dengan frasa menyalakan: \`-ai mode unc nyalakan\`, \`-ai mode unc aktif\`, \`-ai mode unc on\`, atau \`-ai nyalakan mode uncensored pertanyaanmu\`. Tanpa kata menyalakan (mis. cuma \`unc:\`), mode unc tidak bisa dibuka.\n` +
         `Sekali nyala, mode ini nempel di channel/DM ini buat kamu: pesan berikutnya tetap ${NAMA_UNC} sampai kamu matikan pakai \`-ai mode unc matikan\` atau ganti mode pakai \`-ai mode flash\`.\n${jatah}\n` +
-        `Aturan tetap sama: rahasia owner, hukum, dan aturan Discord tetap kujaga.`;
+        `Di mode ini aku blak-blakan tanpa ceramah moral. Yang tetap kujaga cuma rahasia owner, token/rahasia sistem, hukum (kejahatan nyata + konten anak), dan aturan Discord biar bot nggak kena ban.`;
 }
 
 function teksMenyala(sisaJatah, tanpaBatas) {
