@@ -116,7 +116,7 @@ async function bacaStreamSSE(res, onParsial, onSelesai) {
 
 const PESAN_LANJUTKAN = 'Jawabanmu terpotong karena batas token. Lanjutkan PERSIS dari titik terakhir jawaban di atas, tanpa mengulang dan tanpa kata pembuka, lalu selesaikan dengan ringkas.';
 
-async function mintaModel(key, model, prompt, maxTokens, fetchImpl, timeoutMs, onParsial) {
+async function mintaModel(key, model, prompt, maxTokens, fetchImpl, timeoutMs, onParsial, thinking = false) {
     const messages = [{ role: 'user', content: prompt }];
     let utuh = '';
     // Maksimal 2x lanjutan: jawaban terpotong batas token / stream
@@ -127,9 +127,11 @@ async function mintaModel(key, model, prompt, maxTokens, fetchImpl, timeoutMs, o
             messages,
             max_tokens: percobaan === 0 ? maxTokens : Math.max(maxTokens, 900),
             temperature: 0.8,
-            // Thinking mati untuk kedua model: jawaban langsung keluar,
-            // tidak habis di penalaran (penyebab lambat/kosong terukur).
-            chat_template_kwargs: { enable_thinking: false, force_nonempty_content: true },
+            // Thinking mati di mode biasa (Hueza Flash): jawaban langsung
+            // keluar, tidak habis di penalaran (penyebab lambat/kosong
+            // terukur). Mode flagship Hueza Ultra menyalakannya untuk
+            // jawaban lebih dalam; terukur tetap menjawab (1 Jan 2027).
+            chat_template_kwargs: { enable_thinking: !!thinking, force_nonempty_content: true },
         };
         if (onParsial) body.stream = true;
         const res = await fetchImpl(ENDPOINT, {
@@ -189,16 +191,17 @@ async function tanyaNvidia(prompt, maxTokens, opsi = {}) {
     // untuk tampilan mengalir. Timeout total tetap sama seperti
     // sebelumnya, jadi jawaban tidak lebih lambat.
     const onParsial = typeof opsi.onParsial === 'function' ? opsi.onParsial : null;
+    const thinking = !!opsi.thinking;
     const mulai = Date.now();
     try {
         let text;
         try {
-            text = await mintaModel(key, MODEL_UTAMA, prompt, maxTokens, fetchImpl, timeoutMs, onParsial);
+            text = await mintaModel(key, MODEL_UTAMA, prompt, maxTokens, fetchImpl, timeoutMs, onParsial, thinking);
         } catch (e) {
             // 502/503 sesaat terukur sering pulih pada percobaan kedua
             // yang juga cepat; ulangi sekali sebelum menyerah.
             if (![502, 503].includes(e.status)) throw e;
-            text = await mintaModel(key, MODEL_UTAMA, prompt, maxTokens, fetchImpl, timeoutMs, onParsial);
+            text = await mintaModel(key, MODEL_UTAMA, prompt, maxTokens, fetchImpl, timeoutMs, onParsial, thinking);
         }
         const durasi = Date.now() - mulai;
         gagalBeruntun = 0;
@@ -217,7 +220,7 @@ async function tanyaNvidia(prompt, maxTokens, opsi = {}) {
         // Model utama hilang/ditolak katalog: coba cadangan sekali.
         // 401/403/429 tidak dicoba ulang — key/kuota, bukan model.
         if ([400, 404, 410].includes(e.status)) {
-            const text = await mintaModel(key, MODEL_CADANGAN, prompt, maxTokens, fetchImpl, timeoutMs, onParsial);
+            const text = await mintaModel(key, MODEL_CADANGAN, prompt, maxTokens, fetchImpl, timeoutMs, onParsial, thinking);
             return { text, model: 'nvidia-' + MODEL_CADANGAN };
         }
         throw e;

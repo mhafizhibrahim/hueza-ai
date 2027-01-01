@@ -40,6 +40,9 @@ const { buatPromptSistem } = require('./prompt.js');
 const kesehatan = require('./kesehatan.js');
 const { buatFase1 } = require('./fase1.js');
 const fase1 = buatFase1({ dir: __dirname, profilFile: path.join(__dirname, '..', 'profil-user.json') });
+const flagshipModul = require('./flagship.js');
+const jatahFlagship = flagshipModul.buatPenyimpanFlagship({ file: path.join(__dirname, 'flagship.json') });
+let ultraBerjalan = 0; // maks 2 Hueza Ultra bersamaan, sisanya turun ke Flash
 
 // Anti-crash (1 Jan 2027): error tak tertangkap dicatat ke log +
 // kesehatan, bukan mati diam-diam. unhandledRejection tidak mematikan
@@ -180,7 +183,16 @@ async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000, onParsial = null)
 // HuezaAI dev (31 Des 2026): rantai otak teks NVIDIA (utama, bila key sudah
 // diisi lewat panel) -> Groq -> (pemanggil jatuh ke Gemini). Tanpa key
 // NVIDIA, perilaku persis seperti sebelumnya.
-async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null) {
+async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null, flagship = false) {
+    // Hueza Ultra (1 Jan 2027): model NVIDIA sama, thinking dinyalakan,
+    // batas tunggu longgar karena memang mikir lebih dalam. Gagal =
+    // jatuh ke rantai biasa (Hueza Flash), jatah tidak hangus.
+    if (flagship && adaKeyNvidia(config)) {
+        try {
+            const hasil = await tanyaNvidia(prompt, maxTokens, { config, timeoutMs: 45000, onParsial, thinking: true });
+            return { ...hasil, flagship: true };
+        } catch (e) { console.log('Hueza Ultra gagal, jatuh ke Hueza Flash:', e.message); kesehatan.catatError('nvidia-flagship', e); }
+    }
     if (adaKeyNvidia(config)) {
         try {
             // Batas tunggu pendek (1 Jan 2027, dari data log: median
@@ -454,8 +466,25 @@ async function tanganiPesanInti(message) {
     message.__fitur = adaPesanSuara ? 'PESAN_SUARA' : 'CHAT';
 
     const userId = message.author.id;
-    const actualMessage = isAIPrefix ? message.content.substring(4).trim() : message.content.trim();
+    let actualMessage = isAIPrefix ? message.content.substring(4).trim() : message.content.trim();
     if (!actualMessage && !adaPesanSuara) return;
+
+    // Hueza Ultra: pemicu di awal pesan ("flagship: ...", "pakai
+    // flagship ...") dicopot, sisanya pertanyaan aslinya. Pemicu saja
+    // tanpa pertanyaan = bantuan + sisa jatah. Jatah dicek/dicatat di
+    // titik panggil AI, jadi handler deterministik tidak menghanguskan.
+    let mintaFlagship = false;
+    if (!adaPesanSuara) {
+        const deteksiUltra = flagshipModul.deteksiFlagship(actualMessage);
+        if (deteksiUltra.hanyaPemicu) {
+            const tanpaBatas = penjagaOwner.adalahOwner(userId);
+            return message.reply(flagshipModul.teksBantuan(tanpaBatas ? null : jatahFlagship.sisa(userId), tanpaBatas));
+        }
+        if (deteksiUltra.flagship) {
+            mintaFlagship = true;
+            actualMessage = deteksiUltra.sisa;
+        }
+    }
 
     // =================================================================
     // RADAR DM (MEMANTAU SELURUH OBROLAN DM KE CONSOLE WISPBYTE)
@@ -1457,12 +1486,48 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         // server) dan pesan suara perilakunya tidak diubah sama sekali.
         pengalir = (!modeSuruh && !bagianAudio) ? buatPengalir(message) : null;
         const onParsial = pengalir ? (teks) => pengalir.terima(teks) : null;
+        // Hueza Ultra hanya untuk obrolan/jawaban AI, bukan perintah
+        // aksi server (mantra) dan bukan pesan suara. Owner tanpa batas.
+        let pakaiFlagship = mintaFlagship && !modeSuruh && !bagianAudio;
+        let catatanFlagship = '';
+        if (pakaiFlagship && !isAbsoluteOwner && jatahFlagship.sisa(userId) <= 0) {
+            pakaiFlagship = false;
+            catatanFlagship = flagshipModul.teksJatahHabis();
+        }
+        if (pakaiFlagship && !isAbsoluteOwner && jatahFlagship.globalPenuh()) {
+            pakaiFlagship = false;
+            catatanFlagship = `${flagshipModul.NAMA_FLAGSHIP} lagi kena rem global harian, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai, reset tengah malam WIB.`;
+        }
+        if (pakaiFlagship && ultraBerjalan >= 2) {
+            pakaiFlagship = false;
+            catatanFlagship = `${flagshipModul.NAMA_FLAGSHIP} lagi penuh (maks 2 bersamaan), kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
+        }
+        if (pakaiFlagship) message.__fitur = 'FLAGSHIP';
+        message.__flagshipTerjawab = false;
+        message.__catatanFlagship = catatanFlagship;
         if (!bagianAudio) {
+            const mulaiUltra = Date.now();
+            if (pakaiFlagship) ultraBerjalan++;
             try {
-                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : 1000, modeSuruh, onParsial);
+                const hasilOtak = await tanyaOtakTeks(promptFinal, pakaiFlagship ? 2000 : (modeSuruh ? 3000 : 1000), modeSuruh, onParsial, pakaiFlagship);
+                if (pakaiFlagship) jatahFlagship.catatStatistik({ sukses: !!hasilOtak.flagship, ms: Date.now() - mulaiUltra });
                 response = { text: hasilOtak.text };
                 modelDipakai = hasilOtak.model;
-            } catch (e) { console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message); }
+                if (hasilOtak.flagship) {
+                    message.__flagshipTerjawab = true;
+                    if (!isAbsoluteOwner) {
+                        const sisaJatah = jatahFlagship.catat(userId);
+                        console.log('🚀 Hueza Ultra dipakai, sisa jatah user hari ini:', sisaJatah);
+                    }
+                } else if (pakaiFlagship) {
+                    message.__catatanFlagship = `${flagshipModul.NAMA_FLAGSHIP} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
+                }
+            } catch (e) {
+                console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message);
+                if (pakaiFlagship) jatahFlagship.catatStatistik({ sukses: false, timeout: /timeout/i.test(e.message || ''), ms: Date.now() - mulaiUltra });
+            } finally {
+                if (pakaiFlagship) ultraBerjalan = Math.max(0, ultraBerjalan - 1);
+            }
         }
         if (!response && modeSuruh && Date.now() >= (global.__flashKuotaSampai || 0)) {
             try {
@@ -1492,7 +1557,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                     // Prompt jawab-dari-sumber dibuat ringkas, tidak
                     // mengulang seluruh prompt sistem + konteks.
                     const prompt2 = 'Kamu HuezaAI. Jawab pertanyaan pengguna HANYA dari sumber browsing ini, bahasa Indonesia santai dan singkat, sebutkan nomor sumber [1] dan linknya. Kalau sumber tidak membuktikan, katakan tidak tahu. JANGAN keluarkan mantra CARI lagi.\n\nPertanyaan: ' + actualMessage + formatSumber(jelajah);
-                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : 1000, modeSuruh, onParsial); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
+                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, message.__flagshipTerjawab ? 2000 : (modeSuruh ? 3000 : 1000), modeSuruh, onParsial, !!message.__flagshipTerjawab); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
                     catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 1000 } }); }
                 }
             } catch (e) { console.log('Cari atas permintaan AI gagal:', e.message); }
@@ -1500,6 +1565,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         console.log(`🤖 AI menjawab pakai ${modelDipakai}${modeSuruh ? ' (mode suruh-suruh)' : ''} dalam ${((Date.now() - mulaiAI) / 1000).toFixed(1)} detik, prompt ${promptFinal.length} karakter`);
         kesehatan.catatJawaban({ model: modelDipakai, ms: Date.now() - mulaiAI, promptChars: promptFinal.length });
         let ans = response.text || "Saya tidak dapat memproses permintaan tersebut.";
+        if (message.__catatanFlagship) ans = message.__catatanFlagship + '\n\n' + ans;
 
         let showIcon = false;
         if (ans.includes('[TAMPILKAN_ICON]')) {
@@ -1687,8 +1753,10 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             console.log(`🤖 Balasan AI: ${logAns}\n`);
         }
 
-        const embedAI = new EmbedBuilder().setColor('#2b2d31').setAuthor({ name: "Hueza AI", iconURL: client.user.displayAvatarURL() })
-            .setDescription(ans).setFooter({ text: 'AI Mode' }).setTimestamp();
+        // Lencana Hueza Ultra: embed emas + footer khusus, biar jawaban
+        // flagship kerasa spesial dan gampang dikenali.
+        const embedAI = new EmbedBuilder().setColor(message.__flagshipTerjawab ? '#f5c518' : '#2b2d31').setAuthor({ name: "Hueza AI", iconURL: client.user.displayAvatarURL() })
+            .setDescription(ans).setFooter({ text: message.__flagshipTerjawab ? `🚀 ${flagshipModul.NAMA_FLAGSHIP} • mikir lebih lama` : 'AI Mode' }).setTimestamp();
 
         if (showIcon && !isDM && message.guild && message.guild.iconURL()) {
             embedAI.setImage(message.guild.iconURL({ size: 1024, dynamic: true }));

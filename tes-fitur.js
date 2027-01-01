@@ -770,5 +770,71 @@ const videoLirik = require('./video.js');
             async () => ({ ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) }));
         return hasil.ok && hasil.isi.includes('Halo HuezaAI');
     });
+    await tes('Flagship: pemicu natural, obrolan soal flagship bukan pemicu', async () => {
+        const f = require('./flagship.js');
+        const a = f.deteksiFlagship('flagship: jelaskan relativitas');
+        const b = f.deteksiFlagship('pakai flagship buatkan puisi');
+        const c = f.deteksiFlagship('mode flagship kenapa langit biru');
+        const d = f.deteksiFlagship('hueza ultra: hitung ini');
+        const e = f.deteksiFlagship('flagship itu apa sih');
+        const g = f.deteksiFlagship('hp flagship terbaru apa');
+        const h = f.deteksiFlagship('flagship');
+        return a.flagship && a.sisa === 'jelaskan relativitas'
+            && b.flagship && b.sisa === 'buatkan puisi'
+            && c.flagship && d.flagship
+            && !e.flagship && !g.flagship
+            && h.flagship && h.hanyaPemicu
+            && f.NAMA_BIASA === 'Hueza Flash' && f.NAMA_FLAGSHIP === 'Hueza Ultra'
+            && f.BATAS_HARIAN === 25
+            && f.teksJatahHabis().includes('Hueza Ultra') && f.teksJatahHabis().includes('Hueza Flash');
+    });
+    await tes('Flagship: jatah 25/hari persisten, reset harian Jakarta', async () => {
+        const f = require('./flagship.js'); const fs = require('fs'); const os = require('os'); const path = require('path');
+        const file = path.join(os.tmpdir(), 'flagship-tes-' + Date.now() + '.json');
+        try {
+            const hariIni = new Date('2027-01-01T15:00:00Z'); // 22.00 WIB 1 Jan
+            const besok = new Date('2027-01-01T18:00:00Z'); // 01.00 WIB 2 Jan
+            const p = f.buatPenyimpanFlagship({ file });
+            if (p.sisa('u1', hariIni) !== 25) return false;
+            for (let i = 0; i < 25; i++) p.catat('u1', hariIni);
+            if (p.sisa('u1', hariIni) !== 0) return false;
+            if (p.sisa('u2', hariIni) !== 25) return false;
+            // Persisten: penyimpan baru membaca file yang sama.
+            const p2 = f.buatPenyimpanFlagship({ file });
+            if (p2.sisa('u1', hariIni) !== 0) return false;
+            // Lewat tengah malam WIB: reset.
+            return p2.sisa('u1', besok) === 25
+                && f.tanggalJakarta(hariIni) === '2027-01-01'
+                && f.tanggalJakarta(besok) === '2027-01-02';
+        } finally { try { fs.unlinkSync(file); } catch (_) {} }
+    });
+    await tes('Flagship: thinking nyala hanya saat diminta', async () => {
+        const badan = [];
+        const fetchPalsu = async (url, opt) => {
+            badan.push(JSON.parse(opt.body));
+            return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ choices: [{ message: { content: 'jawaban' }, finish_reason: 'stop' }] }) };
+        };
+        nvidia.resetPutus();
+        await nvidia.tanyaNvidia('halo', 50, { key: 'nvapi-contohkey123', fetchImpl: fetchPalsu });
+        await nvidia.tanyaNvidia('halo', 50, { key: 'nvapi-contohkey123', fetchImpl: fetchPalsu, thinking: true });
+        return badan.length === 2
+            && badan[0].chat_template_kwargs.enable_thinking === false
+            && badan[1].chat_template_kwargs.enable_thinking === true
+            && badan[0].model === badan[1].model;
+    });
+    await tes('Flagship: rem global + statistik agregat tanpa isi', async () => {
+        const f = require('./flagship.js'); const fs = require('fs'); const os = require('os'); const path = require('path');
+        const file = path.join(os.tmpdir(), 'flagship-tes2-' + Date.now() + '.json');
+        try {
+            const p = f.buatPenyimpanFlagship({ file });
+            p.catat('u1'); p.catat('u2');
+            p.catatStatistik({ sukses: true, ms: 3000 });
+            p.catatStatistik({ sukses: false, timeout: true, ms: 45000 });
+            const st = p.statistik();
+            return p.globalTerpakai() === 2 && !p.globalPenuh()
+                && f.BATAS_GLOBAL === 200
+                && st.panggilan === 2 && st.sukses === 1 && st.gagal === 1 && st.timeout === 1 && st.totalMs === 48000;
+        } finally { try { fs.unlinkSync(file); } catch (_) {} }
+    });
     console.log(hasil.join('\n'));
 })();

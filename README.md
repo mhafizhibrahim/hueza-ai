@@ -25,6 +25,11 @@ Bot Discord AI berbahasa Indonesia (prefix `-ai`) dengan manajemen server, penca
    Jangan pernah commit `config.json`, `groq-key.txt`, atau `nvidia-key.txt` — semuanya sudah masuk `.gitignore`.
 5. `npm start`
 
+## Mode AI
+
+- **Hueza Flash** — mode biasa, cepat.
+- **Hueza Ultra** — mode flagship, mikir lebih dalam (lebih lambat, lencana Ultra di jawaban). Pakai dengan awalan `flagship:` atau `pakai flagship`, mis. `-ai flagship: jelaskan ...`. Jatah 25x per user per hari (reset tengah malam WIB) plus rem global harian; jatah habis otomatis turun ke Hueza Flash. Owner bot tidak dibatasi. Ketik `-ai flagship` untuk bantuan dan sisa jatah.
+
 ## Catatan
 
 - File data pengguna dan log tidak ikut di repo ini.
