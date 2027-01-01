@@ -13,6 +13,7 @@ const { buatSuara } = require('./suara.js');
 const { setupServer, sesuaikanServer } = require('./setup-server.js');
 const { cariWeb } = require('./cari-web.js');
 const { jelajahWeb, formatSumber } = require('./jelajah-web.js');
+const { kompresGambar } = require('./gambar.js');
 const { cariGambar, buatEmbedGaleri, deteksiCariGambar, kueriDewasa } = require('./cari-gambar.js');
 const { klasemen } = require('./klasemen.js');
 const komunitas = require('./komunitas.js');
@@ -1453,7 +1454,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                 for (let coba = 0; coba < 3 && !berhasilGambar; coba++) {
                     const urlGambar = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(blokGambar[1].trim()) + '?width=1024&height=1024&nologo=true&seed=' + Math.floor(Math.random() * 999999);
                     const resGambar = await fetch(urlGambar);
-                    if (resGambar.ok) { lampiranFile.push(new AttachmentBuilder(Buffer.from(await resGambar.arrayBuffer()), { name: 'hueza-gambar.jpg' })); berhasilGambar = true; }
+                    if (resGambar.ok) { const g = await kompresGambar(Buffer.from(await resGambar.arrayBuffer()), 'hueza-gambar.jpg'); lampiranFile.push(new AttachmentBuilder(g.buffer, { name: g.nama })); berhasilGambar = true; }
                     else { console.log('Pollinations HTTP ' + resGambar.status + ', coba lagi...'); await new Promise(r => setTimeout(r, 4000)); }
                 }
                 if (!berhasilGambar) throw new Error('Pollinations sibuk');

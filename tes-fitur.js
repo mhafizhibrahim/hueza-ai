@@ -395,7 +395,8 @@ const videoLirik = require('./video.js');
         const { jelajahWeb, formatSumber, ekstrakTeks } = require('./jelajah-web.js');
         const j = await jelajahWeb('siapa presiden indonesia sekarang');
         const teks = ekstrakTeks('<html><body><nav>menu</nav><article><p>Paragraf isi yang cukup panjang untuk lolos saringan teks utama halaman.</p></article><script>jahat()</script></body></html>');
-        return j.sumber.length >= 3 && j.sumber.some(s => s.isi && s.isi.length > 300)
+        // Default maksBaca=0 (1 Jan 2027): sumber dari ringkasan search.
+        return j.sumber.length >= 3 && j.sumber.some(s => (s.isi || s.ringkas || '').length > 50)
             && formatSumber(j).includes('Sumber: http')
             && teks.includes('Paragraf isi') && !teks.includes('jahat');
     });
@@ -541,6 +542,49 @@ const videoLirik = require('./video.js');
         const r = await screenshotWeb('https://example.com');
         const jpeg = r.buffer[0] === 0xff && r.buffer[1] === 0xd8;
         return jpeg && r.buffer.length > 5000 && (Date.now() - mulai) < 15000 && /Example/.test(r.judul);
+    });
+    await tes('Optimisasi aman: cache search normalisasi + TTL berita/umum', async () => {
+        const j = require('./jelajah-web.js');
+        return j.normalisasiKueri('  Siapa Presiden Indonesia?! ') === 'siapa presiden indonesia'
+            && j.ttlUntuk('berita hari ini') === 10 * 60 * 1000
+            && j.ttlUntuk('siapa penemu lampu') === 30 * 60 * 1000;
+    });
+    await tes('Optimisasi aman: cache search dipakai ulang, hasil identik', async () => {
+        const j = require('./jelajah-web.js');
+        const a = await j.cariSearx('ibu kota indonesia');
+        if (!a.length) return false;
+        const mulai = Date.now();
+        const b = await j.cariSearx('Ibu Kota Indonesia??');
+        return b === a && (Date.now() - mulai) < 200;
+    });
+    await tes('Optimisasi aman: kompres PNG besar, resolusi tetap', async () => {
+        const sharp = require('sharp');
+        const { kompresGambar } = require('./gambar.js');
+        // PNG mirip foto 1024x1024: besar, JPEG q90 harus jauh lebih kecil.
+        const mentah = Buffer.alloc(1024 * 1024 * 3);
+        for (let y = 0; y < 1024; y++) for (let x = 0; x < 1024; x++) {
+            const i = (y * 1024 + x) * 3;
+            mentah[i] = (x * 255 / 1024 + 40 * Math.sin(y / 30)) & 255;
+            mentah[i + 1] = (y * 255 / 1024) & 255;
+            mentah[i + 2] = ((x + y) / 8 + 30 * Math.cos(x / 25)) & 255;
+        }
+        const png = await sharp(mentah, { raw: { width: 1024, height: 1024, channels: 3 } }).png().toBuffer();
+        const r = await kompresGambar(png, 'tes.png');
+        const meta = await sharp(r.buffer).metadata();
+        return r.dikompres && r.nama === 'tes.jpg' && meta.width === 1024 && meta.height === 1024
+            && r.buffer.length < png.length * 0.7;
+    });
+    await tes('Optimisasi aman: gambar transparan & kecil tidak disentuh', async () => {
+        const sharp = require('sharp');
+        const { kompresGambar } = require('./gambar.js');
+        const kecil = await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 10, g: 20, b: 30 } } }).png().toBuffer();
+        const r1 = await kompresGambar(kecil, 'kecil.png');
+        const transparan = await sharp({ create: { width: 800, height: 800, channels: 4, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } }).png().toBuffer();
+        const besar = transparan.length >= 300 * 1024 ? transparan
+            : await sharp(Buffer.alloc(800 * 800 * 4, 128), { raw: { width: 800, height: 800, channels: 4 } }).png().toBuffer();
+        const r2 = await kompresGambar(besar, 'transparan.png');
+        const r3 = await kompresGambar(Buffer.from('bukan gambar'), 'x.png');
+        return !r1.dikompres && r1.buffer === kecil && !r2.dikompres && !r3.dikompres;
     });
     console.log(hasil.join('\n'));
 })();

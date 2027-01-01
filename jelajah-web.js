@@ -15,8 +15,24 @@ const { cariWeb } = require('./cari-web.js');
 const UA = 'HuezaAI/1.0 (+Discord bot; browsing atas permintaan pengguna)';
 const SEARX = 'https://searxng.world/search';
 const JEDA_SEARCH_MS = 1200;
-const CACHE_TTL = 5 * 60 * 1000;
+// Cache hasil search (diperkuat 1 Jan 2027): kueri berita/terkini
+// 10 menit, kueri umum 30 menit. Hasil kosong/error tidak di-cache
+// supaya kegagalan sesaat tidak membeku. Isi yang dikembalikan
+// identik dengan hasil search segar.
+const CACHE_TTL_BERITA = 10 * 60 * 1000;
+const CACHE_TTL_UMUM = 30 * 60 * 1000;
+const CACHE_MAKS = 100;
 const cache = new Map();
+
+function normalisasiKueri(kueri) {
+    return String(kueri || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ').trim();
+}
+
+function ttlUntuk(kueri) {
+    return /\b(berita|terbaru|terkini|hari ini|sekarang|skor|hasil pertandingan|jadwal|harga|kurs|cuaca|gempa)\b/i
+        .test(kueri) ? CACHE_TTL_BERITA : CACHE_TTL_UMUM;
+}
 let antrean = Promise.resolve();
 let searchTerakhir = 0;
 
@@ -90,9 +106,13 @@ async function fetchTimeout(url, opsi = {}, ms = 12000) {
 // Search umum via SearXNG publik. Serial + jeda + cache demi rate limit.
 function cariSearx(kueri) {
     const tugas = antrean.then(async () => {
-        const kunci = kueri.toLowerCase().trim();
+        const kunci = normalisasiKueri(kueri);
         const tersimpan = cache.get(kunci);
-        if (tersimpan && Date.now() - tersimpan.waktu < CACHE_TTL) return tersimpan.hasil;
+        if (tersimpan && Date.now() - tersimpan.waktu < ttlUntuk(kueri)) {
+            cache.delete(kunci); cache.set(kunci, tersimpan); // LRU
+            return tersimpan.hasil;
+        }
+        if (tersimpan) cache.delete(kunci);
         const jeda = JEDA_SEARCH_MS - (Date.now() - searchTerakhir);
         if (jeda > 0) await new Promise(r => setTimeout(r, jeda));
         searchTerakhir = Date.now();
@@ -106,8 +126,10 @@ function cariSearx(kueri) {
             ringkas: bersihkanTeks(x.content).slice(0, 350),
             tanggal: x.publishedDate || '',
         })).filter(x => x.judul && /^https?:\/\//i.test(x.link));
-        if (cache.size >= 100) cache.delete(cache.keys().next().value);
-        cache.set(kunci, { hasil, waktu: Date.now() });
+        if (hasil.length) {
+            while (cache.size >= CACHE_MAKS) cache.delete(cache.keys().next().value);
+            cache.set(kunci, { hasil, waktu: Date.now() });
+        }
         return hasil;
     });
     antrean = tugas.catch(() => {});
@@ -219,4 +241,4 @@ function formatSumber(jelajah) {
         baris.join('\n\n');
 }
 
-module.exports = { jelajahWeb, cariSearx, bacaHalaman, formatSumber, ekstrakTeks, kutipanRelevan, urutkanHasil, tokenKueri, bersihkanKueri };
+module.exports = { jelajahWeb, cariSearx, bacaHalaman, formatSumber, ekstrakTeks, kutipanRelevan, urutkanHasil, tokenKueri, bersihkanKueri, normalisasiKueri, ttlUntuk, _cache: cache };
