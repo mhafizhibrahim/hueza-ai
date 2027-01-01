@@ -936,13 +936,32 @@ const videoLirik = require('./video.js');
         return pesan.includes('401') && !pesan.includes('rahasia') && pesan2.includes('dilewati sementara')
             && pesan3.includes('402') && !pesan3.includes('rahasia') && pesan4.includes('dilewati sementara');
     });
-    await tes('unc: pemicu natural + jatah 25', async () => {
+    await tes('unc: wajib frasa menyalakan, unc: polos ditolak, mode nempel', async () => {
         const u = require('./unc.js'); const fs = require('fs'); const os = require('os'); const path = require('path');
-        const a = u.deteksiUnc('unc: jelaskan relativitas');
-        const b = u.deteksiUnc('mode unc nyalakan jelaskan relativitas');
-        const c = u.deteksiUnc('unc itu apa');
-        const d = u.deteksiUnc('mode unc nyalakan');
-        const e = u.deteksiUnc('hp unc terbaru apa');
+        const a = u.deteksiUnc('mode unc nyalakan jelaskan relativitas');
+        const b = u.deteksiUnc('nyalakan mode uncensored jelaskan relativitas');
+        const c = u.deteksiUnc('mode unc aktif');
+        const d = u.deteksiUnc('mode unc on halo');
+        const e = u.deteksiUnc('unc: jelaskan relativitas');
+        const f = u.deteksiUnc('pakai unc jelaskan relativitas');
+        const g = u.deteksiUnc('mode unc jelaskan relativitas');
+        const h = u.deteksiUnc('unc');
+        const mati = u.deteksiMatikanUnc('mode unc matikan');
+        const flash = u.deteksiFlash('mode flash halo');
+        const flashTanya = u.deteksiFlash('flash itu apa');
+        // Mode nempel persisten per user per channel/DM.
+        const fileMode = path.join(os.tmpdir(), 'mode-unc-tes-' + Date.now() + '.json');
+        const kunci = u.kunciMode({ guildId: '111', channelId: '222', userId: '333' });
+        const kunciLain = u.kunciMode({ guildId: '111', channelId: '222', userId: '444' });
+        const kunciDm = u.kunciMode({ guildId: null, channelId: '222', userId: '333' });
+        const mode1 = u.buatPenyimpanModeUnc({ file: fileMode });
+        mode1.nyalakan(kunci);
+        const mode2 = u.buatPenyimpanModeUnc({ file: fileMode }); // seolah restart
+        const nempel = mode2.aktif(kunci) && !mode2.aktif(kunciLain) && !mode2.aktif(kunciDm);
+        mode2.matikan(kunci);
+        const matiOk = !u.buatPenyimpanModeUnc({ file: fileMode }).aktif(kunci);
+        fs.rmSync(fileMode, { force: true });
+        // Jatah 25 tetap.
         const file = path.join(os.tmpdir(), 'unc-tes-' + Date.now() + '.json');
         const simpan = u.buatPenyimpanUnc({ file });
         const sisaAwal = simpan.sisa('user1');
@@ -950,10 +969,15 @@ const videoLirik = require('./video.js');
         const sisaSesudah = simpan.sisa('user1');
         fs.rmSync(file, { force: true });
         return a.unc && a.sisa === 'jelaskan relativitas' && b.unc && b.sisa === 'jelaskan relativitas'
-            && !c.unc && d.hanyaPemicu && !e.unc
+            && c.unc && c.hanyaPemicu && d.unc && d.sisa === 'halo'
+            && !e.unc && !f.unc && !g.unc && !h.unc
+            && mati.mati && mati.hanyaPemicu && flash.flash && flash.sisa === 'halo' && !flashTanya.flash
+            && nempel && matiOk
             && sisaAwal === 25 && sisaSesudah === 24
             && u.MODEL_UNC_UTAMA === 'z-ai/glm-5.4-uncensored'
-            && u.namaModelSingkat(u.MODEL_UNC_CADANGAN).includes('Qwen');
+            && u.namaModelSingkat(u.MODEL_UNC_CADANGAN).includes('Qwen')
+            && !u.teksJatahHabis().includes('kujawab pakai Hueza Flash dulu')
+            && u.teksGagal().includes('nggak kujawab pakai model lain diam-diam');
     });
     console.log(hasil.join('\n'));
 })();

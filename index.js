@@ -46,7 +46,8 @@ const jatahFlagship = flagshipModul.buatPenyimpanFlagship({ file: path.join(__di
 let ultraBerjalan = 0; // maks 2 Hueza Ultra bersamaan, sisanya turun ke Flash
 const uncModul = require('./unc.js');
 const jatahUnc = uncModul.buatPenyimpanUnc({ file: path.join(__dirname, 'unc.json') });
-let uncBerjalan = 0; // maks 2 Hueza Unc bersamaan, sisanya turun ke Flash
+const modeUnc = uncModul.buatPenyimpanModeUnc({ file: path.join(__dirname, 'mode-unc.json') });
+let uncBerjalan = 0; // maks 2 Hueza Unc bersamaan; sisanya jujur gagal, tidak turun ke Flash
 
 // Anti-crash (1 Jan 2027): error tak tertangkap dicatat ke log +
 // kesehatan, bukan mati diam-diam. unhandledRejection tidak mematikan
@@ -188,17 +189,23 @@ async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000, onParsial = null)
 // (utama) -> Groq -> inferway -> (pemanggil jatuh ke Gemini). Tanpa key
 // provider mana pun, perilaku persis seperti sebelumnya.
 async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null, flagship = false, unc = false) {
-    // Hueza Unc (1 Jan 2027): pemicu eksplisit langsung ke model
-    // uncensored Inferway, bukan cadangan. GLM 5.4 Uncensored dulu;
-    // ditolak provider (mis. 402) turun ke Qwen4 35B Uncensored.
-    // Dua-duanya gagal = jatuh ke rantai biasa, jatah tidak hangus.
-    if (unc && adaKeyInferway(config)) {
+    // Hueza Unc (1 Jan 2027): mode yang dinyalakan user langsung ke
+    // model uncensored Inferway, bukan cadangan. GLM 5.4 Uncensored
+    // dulu; ditolak provider (mis. 402) turun ke Qwen4 35B
+    // Uncensored. Dua-duanya gagal = LEMPAR error: model lain tidak
+    // boleh mengambil alih diam-diam (protes Hapis: chat panjang
+    // tiba-tiba berganti Hueza Flash). Pemanggil menjawab jujur
+    // mode unc gagal dan menawarkan Flash.
+    if (unc) {
+        if (!adaKeyInferway(config)) throw new Error('key Inferway belum diisi');
+        let errorTerakhir = null;
         for (const modelUnc of [uncModul.MODEL_UNC_UTAMA, uncModul.MODEL_UNC_CADANGAN]) {
             try {
                 const hasil = await tanyaInferway(prompt, maxTokens, { config, model: modelUnc, timeoutMs: 45000, onParsial, abaikanPutus: true });
                 return { ...hasil, unc: true, uncModel: modelUnc };
-            } catch (e) { console.log(`Hueza Unc ${modelUnc} gagal:`, e.message); kesehatan.catatError('inferway-unc', e); }
+            } catch (e) { errorTerakhir = e; console.log(`Hueza Unc ${modelUnc} gagal:`, e.message); kesehatan.catatError('inferway-unc', e); }
         }
+        throw new Error('Inferway tidak menjawab' + (errorTerakhir ? ' (' + errorTerakhir.message + ')' : ''));
     }
     // Hueza Ultra (1 Jan 2027): model NVIDIA sama, thinking dinyalakan,
     // batas tunggu longgar karena memang mikir lebih dalam. Gagal =
@@ -479,7 +486,12 @@ async function tanganiPesanInti(message) {
         try { pesanDibalas = await message.channel.messages.fetch(message.reference.messageId); } catch (_) {}
     }
     const replyKeBot = !!(pesanDibalas && pesanDibalas.author.id === client.user.id);
-    if (!isDM && !isAIPrefix && !adaPesanSuara && !replyKeBot) return;
+    // Mode unc nempel (1 Jan 2027): user yang menyalakan mode unc di
+    // channel ini pesannya berikutnya dijawab terus (tanpa -ai pun)
+    // sampai dia mematikan/mengganti mode. User lain tidak terpengaruh.
+    const kunciModeUnc = uncModul.kunciMode({ guildId: message.guild ? message.guild.id : null, channelId: message.channel.id, userId: message.author.id });
+    const uncNempel = modeUnc.aktif(kunciModeUnc);
+    if (!isDM && !isAIPrefix && !adaPesanSuara && !replyKeBot && !uncNempel) return;
     // Fase 1 anti-dobol: pesan pemicu yang sudah ditangani sebelum
     // restart/ganti mesin tidak dijawab lagi.
     if (!message.__dariWeb && !fase1.klaimPesan(message.id)) {
@@ -493,35 +505,68 @@ async function tanganiPesanInti(message) {
     let actualMessage = isAIPrefix ? message.content.substring(4).trim() : message.content.trim();
     if (!actualMessage && !adaPesanSuara) return;
 
-    // Hueza Ultra: pemicu di awal pesan ("flagship: ...", "pakai
-    // flagship ...") dicopot, sisanya pertanyaan aslinya. Pemicu saja
-    // tanpa pertanyaan = bantuan + sisa jatah. Jatah dicek/dicatat di
-    // titik panggil AI, jadi handler deterministik tidak menghanguskan.
+    // Mode unc nempel (1 Jan 2027): sekali dinyalakan user di
+    // channel/DM ini, pesan berikutnya tetap unc sampai dimatikan
+    // ("mode unc matikan") atau diganti mode ("mode flash ...",
+    // "flagship: ..."). Akses unc wajib frasa menyalakan ("mode unc
+    // nyalakan/aktif/on", "nyalakan mode uncensored"); "unc:" polos
+    // bukan pemicu. Urutan cek: mati -> flash -> flagship -> nyala
+    // unc -> nempel dari sebelumnya.
     let mintaFlagship = false;
-    if (!adaPesanSuara) {
-        const deteksiUltra = flagshipModul.deteksiFlagship(actualMessage);
-        if (deteksiUltra.hanyaPemicu) {
-            const tanpaBatas = penjagaOwner.adalahOwner(userId);
-            return message.reply(flagshipModul.teksBantuan(tanpaBatas ? null : jatahFlagship.sisa(userId), tanpaBatas));
-        }
-        if (deteksiUltra.flagship) {
-            mintaFlagship = true;
-            actualMessage = deteksiUltra.sisa;
-        }
-    }
-    // Hueza Unc: pemicu "unc: ..." / "mode unc nyalakan ..." dicopot,
-    // sisanya pertanyaan aslinya. Pemicu saja = bantuan + sisa jatah.
     let mintaUnc = false;
-    if (!adaPesanSuara && !mintaFlagship) {
-        const deteksiUnc = uncModul.deteksiUnc(actualMessage);
-        if (deteksiUnc.hanyaPemicu) {
-            const tanpaBatas = penjagaOwner.adalahOwner(userId);
-            return message.reply(uncModul.teksBantuan(tanpaBatas ? null : jatahUnc.sisa(userId), tanpaBatas));
+    if (!adaPesanSuara) {
+        const tanpaBatas = penjagaOwner.adalahOwner(userId);
+        const deteksiMati = uncModul.deteksiMatikanUnc(actualMessage);
+        if (deteksiMati.mati) {
+            modeUnc.matikan(kunciModeUnc);
+            if (deteksiMati.hanyaPemicu) return message.reply(uncModul.teksMati());
+            actualMessage = deteksiMati.sisa;
+        } else {
+            const deteksiFlash = uncModul.deteksiFlash(actualMessage);
+            if (deteksiFlash.flash) {
+                modeUnc.matikan(kunciModeUnc);
+                if (deteksiFlash.hanyaPemicu) return message.reply(uncModul.teksMati());
+                actualMessage = deteksiFlash.sisa;
+            } else {
+                // Hueza Ultra: pemicu di awal pesan ("flagship: ...",
+                // "pakai flagship ...") dicopot, sisanya pertanyaan
+                // aslinya. Pemicu saja = bantuan + sisa jatah. Memakai
+                // Ultra = mengganti mode, mode unc nempel dimatikan.
+                const deteksiUltra = flagshipModul.deteksiFlagship(actualMessage);
+                if (deteksiUltra.hanyaPemicu) {
+                    return message.reply(flagshipModul.teksBantuan(tanpaBatas ? null : jatahFlagship.sisa(userId), tanpaBatas));
+                }
+                if (deteksiUltra.flagship) {
+                    mintaFlagship = true;
+                    modeUnc.matikan(kunciModeUnc);
+                    actualMessage = deteksiUltra.sisa;
+                } else {
+                    const deteksiUnc = uncModul.deteksiUnc(actualMessage);
+                    if (deteksiUnc.unc) {
+                        modeUnc.nyalakan(kunciModeUnc);
+                        if (deteksiUnc.hanyaPemicu) {
+                            return message.reply(uncModul.teksMenyala(tanpaBatas ? null : jatahUnc.sisa(userId), tanpaBatas));
+                        }
+                        mintaUnc = true;
+                        actualMessage = deteksiUnc.sisa;
+                    } else if (uncNempel) {
+                        mintaUnc = true;
+                        modeUnc.sentuh(kunciModeUnc);
+                    }
+                }
+            }
         }
-        if (deteksiUnc.unc) {
-            mintaUnc = true;
-            actualMessage = deteksiUnc.sisa;
-        }
+    } else if (uncModul.deteksiUnc(actualMessage).unc) {
+        // Menyalakan mode unc sambil kirim pesan suara: mode dinyalakan,
+        // tapi audio ini tidak didengar model unc teks.
+        modeUnc.nyalakan(kunciModeUnc);
+        const tanpaBatas = penjagaOwner.adalahOwner(userId);
+        return message.reply(uncModul.teksMenyala(tanpaBatas ? null : jatahUnc.sisa(userId), tanpaBatas) + '\nPesan suaramu barusan nggak kudengar karena model unc teks saja; ketik pertanyaannya ya.');
+    } else if (uncNempel) {
+        // Pesan suara saat mode unc nyala: model unc teks tidak bisa
+        // mendengar audio. Jujur + tawarkan Flash, jangan diam-diam
+        // dijawab model lain.
+        return message.reply('⚠️ Mode **Hueza Unc** lagi nyala di sini, tapi model uncensored-nya teks saja, nggak bisa mendengar pesan suara. Mode unc tetap nyala.\nKetik pertanyaannya, atau kalau mau pesan suara dijawab **Hueza Flash**, matikan dulu mode unc pakai `-ai mode unc matikan`.');
     }
 
     // =================================================================
@@ -1548,25 +1593,29 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         if (pakaiFlagship) message.__fitur = 'FLAGSHIP';
         message.__flagshipTerjawab = false;
         message.__catatanFlagship = catatanFlagship;
-        // Hueza Unc: jatah + rem global + maks 2 bersamaan, sama pola
-        // Ultra. Gagal = turun ke Flash, jatah tidak hangus.
+        // Hueza Unc: jatah + rem global + maks 2 bersamaan. Beda dari
+        // Ultra: unc TIDAK turun ke Flash diam-diam. Jatah habis/rem/
+        // penuh/gagal = jujur mode unc tidak bisa menjawab pesan ini
+        // dan menawarkan Flash; mode tetap nyala sampai dimatikan.
         let pakaiUnc = mintaUnc && !bagianAudio && !pakaiFlagship;
+        let gagalUnc = '';
         if (pakaiUnc && !isAbsoluteOwner && jatahUnc.sisa(userId) <= 0) {
-            pakaiUnc = false;
-            message.__catatanFlagship = uncModul.teksJatahHabis();
-        }
-        if (pakaiUnc && !isAbsoluteOwner && jatahUnc.globalPenuh()) {
-            pakaiUnc = false;
-            message.__catatanFlagship = `${uncModul.NAMA_UNC} lagi kena rem global harian, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai, reset tengah malam WIB.`;
-        }
-        if (pakaiUnc && uncBerjalan >= 2) {
-            pakaiUnc = false;
-            message.__catatanFlagship = `${uncModul.NAMA_UNC} lagi penuh (maks 2 bersamaan), kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
+            gagalUnc = uncModul.teksJatahHabis();
+        } else if (pakaiUnc && !isAbsoluteOwner && jatahUnc.globalPenuh()) {
+            gagalUnc = uncModul.teksGagal('rem global harian kena, reset tengah malam WIB');
+        } else if (pakaiUnc && uncBerjalan >= 2) {
+            gagalUnc = uncModul.teksGagal('lagi penuh, maks 2 bersamaan');
         }
         if (pakaiUnc) message.__fitur = 'UNC';
         message.__uncTerjawab = false;
+        message.__uncGagal = false;
         message.__uncModel = '';
-        if (!bagianAudio) {
+        if (gagalUnc) {
+            response = { text: gagalUnc };
+            modelDipakai = 'inferway-unc-gagal';
+            message.__uncGagal = true;
+        }
+        if (!bagianAudio && !response) {
             const mulaiUltra = Date.now();
             if (pakaiFlagship) ultraBerjalan++;
             if (pakaiUnc) uncBerjalan++;
@@ -1591,13 +1640,19 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                     }
                 } else if (pakaiFlagship) {
                     message.__catatanFlagship = `${flagshipModul.NAMA_FLAGSHIP} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
-                } else if (pakaiUnc) {
-                    message.__catatanFlagship = `${uncModul.NAMA_UNC} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
                 }
             } catch (e) {
-                console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message);
+                if (pakaiUnc) {
+                    // Mode unc gagal: jujur + tawarkan Flash. TIDAK
+                    // jatuh ke NVIDIA/Groq/Gemini diam-diam.
+                    console.log('Hueza Unc gagal, tidak diganti model lain:', e.message);
+                    response = { text: uncModul.teksGagal() };
+                    modelDipakai = 'inferway-unc-gagal';
+                    message.__uncGagal = true;
+                } else {
+                    console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message);
+                }
                 if (pakaiFlagship) message.__catatanFlagship = `${flagshipModul.NAMA_FLAGSHIP} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
-                if (pakaiUnc) message.__catatanFlagship = `${uncModul.NAMA_UNC} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
                 if (pakaiFlagship) jatahFlagship.catatStatistik({ sukses: false, timeout: /timeout/i.test(e.message || ''), ms: Date.now() - mulaiUltra });
                 if (pakaiUnc) jatahUnc.catatStatistik({ sukses: false, timeout: /timeout/i.test(e.message || ''), ms: Date.now() - mulaiUltra });
             } finally {
@@ -1633,8 +1688,11 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                     // Prompt jawab-dari-sumber dibuat ringkas, tidak
                     // mengulang seluruh prompt sistem + konteks.
                     const prompt2 = 'Kamu HuezaAI. Jawab pertanyaan pengguna HANYA dari sumber browsing ini, bahasa Indonesia santai dan singkat, sebutkan nomor sumber [1] dan linknya. Kalau sumber tidak membuktikan, katakan tidak tahu. JANGAN keluarkan mantra CARI lagi.\n\nPertanyaan: ' + actualMessage + formatSumber(jelajah);
-                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : (message.__flagshipTerjawab ? 2000 : 1000), modeSuruh, onParsial, !!message.__flagshipTerjawab); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
-                    catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 1000 } }); }
+                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : ((message.__flagshipTerjawab || message.__uncTerjawab) ? 2000 : 1000), modeSuruh, onParsial, !!message.__flagshipTerjawab, !!message.__uncTerjawab); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; if (hasilCari2.uncModel) message.__uncModel = hasilCari2.uncModel; }
+                    catch (_) {
+                        if (message.__uncTerjawab) { response = { text: uncModul.teksGagal() }; modelDipakai = 'inferway-unc-gagal'; message.__uncTerjawab = false; message.__uncGagal = true; }
+                        else response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 1000 } });
+                    }
                 }
             } catch (e) { console.log('Cari atas permintaan AI gagal:', e.message); }
         }
@@ -1650,7 +1708,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             console.log('Setup tanpa mantra, mengulang sekali dengan koreksi eksekusi.');
             try {
                 const koreksi = promptFinal + '\n\n[SISTEM]: Jawabanmu barusan TIDAK mengeksekusi apa pun. Pengguna menyuruh setup/terapkan SEKARANG dan kamu bisa mengeksekusi sendiri lewat mantra. Balas ulang: penjelasan singkat maksimal 3 kalimat lalu mantra JSON lengkap [SESUAIKAN_SERVER]...[/SESUAIKAN_SERVER] untuk server yang sudah ada (atau [SETUP_SERVER] hanya bila diminta dari nol/hapus semua), sesuai tema/gambaran di latar obrolan. DILARANG rencana copy-paste, DILARANG mengaku tidak bisa eksekusi.\nAI:';
-                const ulang = await tanyaOtakTeks(koreksi, 3000, true, null, false);
+                const ulang = await tanyaOtakTeks(koreksi, 3000, true, null, false, !!message.__uncTerjawab);
                 if (ulang && /\[(SETUP_SERVER|SESUAIKAN_SERVER)\]/.test(ulang.text || '')) ans = ulang.text;
                 else ans += '\n\n⚠️ Setupnya belum tereksekusi, mantranya tidak keluar. Coba suruh lagi: `-ai setup server ini tema ...`.';
             } catch (e) {
@@ -1667,7 +1725,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             console.log('Aksi tanpa mantra (alasan/rencana), mengulang sekali.');
             try {
                 const koreksi = promptFinal + '\n\n[SISTEM]: Jawabanmu barusan tidak mengeksekusi apa pun. Pengguna berotoritas menyuruh eksekusi dan itu dalam kewenanganmu sebagai bot Discord. Balas ulang singkat lalu mantra eksekusi yang tepat dari daftar mantra di prompt ini. DILARANG rencana copy-paste dan DILARANG mengaku tidak bisa, kecuali batas keras hukum/Discord ToS/token/rahasia owner.\nAI:';
-                const ulang = await tanyaOtakTeks(koreksi, 3000, true, null, false);
+                const ulang = await tanyaOtakTeks(koreksi, 3000, true, null, false, !!message.__uncTerjawab);
                 if (ulang && /\[[A-Z][A-Z_]+[:\]]/.test(ulang.text || '')) ans = ulang.text;
                 else ans += '\n\n⚠️ Perintahnya belum tereksekusi. Coba sebutkan aksinya lebih spesifik.';
             } catch (e) {
@@ -1868,8 +1926,8 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
 
         // Lencana Hueza Ultra: embed emas + footer khusus, biar jawaban
         // flagship kerasa spesial dan gampang dikenali.
-        const embedAI = new EmbedBuilder().setColor(message.__uncTerjawab ? '#c0392b' : (message.__flagshipTerjawab ? '#f5c518' : '#2b2d31')).setAuthor({ name: "Hueza AI", iconURL: client.user.displayAvatarURL() })
-            .setDescription(ans).setFooter({ text: message.__uncTerjawab ? `🔓 ${uncModul.NAMA_UNC} • ${uncModul.namaModelSingkat(message.__uncModel)}` : (message.__flagshipTerjawab ? `🚀 ${flagshipModul.NAMA_FLAGSHIP} • mikir lebih lama` : 'AI Mode') }).setTimestamp();
+        const embedAI = new EmbedBuilder().setColor((message.__uncTerjawab || message.__uncGagal) ? '#c0392b' : (message.__flagshipTerjawab ? '#f5c518' : '#2b2d31')).setAuthor({ name: "Hueza AI", iconURL: client.user.displayAvatarURL() })
+            .setDescription(ans).setFooter({ text: message.__uncTerjawab ? `🔓 ${uncModul.NAMA_UNC} • ${uncModul.namaModelSingkat(message.__uncModel)}` : (message.__uncGagal ? `🔓 ${uncModul.NAMA_UNC} • lagi gagal` : (message.__flagshipTerjawab ? `🚀 ${flagshipModul.NAMA_FLAGSHIP} • mikir lebih lama` : 'AI Mode')) }).setTimestamp();
 
         if (showIcon && !isDM && message.guild && message.guild.iconURL()) {
             embedAI.setImage(message.guild.iconURL({ size: 1024, dynamic: true }));
