@@ -29,9 +29,23 @@ function buatFase1({ dir, profilFile }) {
     const dirBackup = path.join(dir, 'backup');
     let statistik = bacaJson(fileStatistik, { sejak: new Date().toISOString(), fitur: {} });
     if (!statistik.fitur) statistik = { sejak: new Date().toISOString(), fitur: {} };
-    let ditangani = bacaJson(fileDitangani, []);
-    if (!Array.isArray(ditangani)) ditangani = [];
-    const setDitangani = new Set(ditangani);
+    // Format v2: { klaim: [...], selesai: [...] }. Klaim = sedang
+    // diproses (ditandai sebelum jalan), selesai = jawaban tuntas.
+    // Pesan terklaim-tapi-belum-selesai dari proses sebelumnya berarti
+    // terputus restart dan boleh diulang sekali saat startup.
+    // Format lama (array polos) dianggap semua selesai, supaya
+    // riwayat lama tidak dijawab ulang.
+    const mentahDitangani = bacaJson(fileDitangani, []);
+    let ditangani = Array.isArray(mentahDitangani)
+        ? { klaim: [], selesai: mentahDitangani }
+        : { klaim: mentahDitangani.klaim || [], selesai: mentahDitangani.selesai || [] };
+    const setKlaim = new Set(ditangani.klaim);
+    const setSelesai = new Set(ditangani.selesai);
+    function simpanDitangani() {
+        ditangani.klaim = [...setKlaim].slice(-1000);
+        ditangani.selesai = [...setSelesai].slice(-1000);
+        try { tulisAtomik(fileDitangani, ditangani); } catch (e) { console.log('Simpan pesan-ditangani gagal:', e.message); }
+    }
     let timerSimpan = null;
 
     function simpanStatistikNanti() {
@@ -64,21 +78,26 @@ function buatFase1({ dir, profilFile }) {
         return `📊 **Statistik HuezaAI** sejak ${statistik.sejak.slice(0, 10)} (agregat, isi pesan tidak disimpan):\n` + baris.join('\n');
     }
 
-    // Tandai SEBELUM diproses dan simpan sinkron: kalau proses mati di
-    // tengah jalan, pesan itu tidak dijawab ulang setelah restart.
+    // Tandai SEBELUM diproses dan simpan sinkron. Selesai ditandai
+    // setelah handler tuntas; selisih keduanya = terputus restart.
     function klaimPesan(id) {
         if (!id || String(id).startsWith('web-')) return true;
-        if (setDitangani.has(id)) return false;
-        setDitangani.add(id);
-        ditangani.push(id);
-        if (ditangani.length > 1000) {
-            ditangani = ditangani.slice(-1000);
-            setDitangani.clear();
-            ditangani.forEach(x => setDitangani.add(x));
-        }
-        try { tulisAtomik(fileDitangani, ditangani); } catch (e) { console.log('Simpan pesan-ditangani gagal:', e.message); }
+        if (setSelesai.has(id) || setKlaim.has(id)) return false;
+        setKlaim.add(id);
+        simpanDitangani();
         return true;
     }
+    function tandaiSelesai(id) {
+        if (!id || String(id).startsWith('web-')) return;
+        setKlaim.delete(id);
+        setSelesai.add(id);
+        simpanDitangani();
+    }
+    function lepasKlaim(id) {
+        if (setKlaim.delete(id)) simpanDitangani();
+    }
+    const sudahSelesai = (id) => setSelesai.has(id);
+    const terklaimBelumSelesai = (id) => setKlaim.has(id) && !setSelesai.has(id);
 
     function backupSekali() {
         try { tulisAtomik(fileStatistik, statistik); } catch (_) {}
@@ -109,7 +128,7 @@ function buatFase1({ dir, profilFile }) {
         if (t.unref) t.unref();
     }
 
-    return { catat, ringkasan, klaimPesan, mulaiBackup, backupSekali };
+    return { catat, ringkasan, klaimPesan, tandaiSelesai, lepasKlaim, sudahSelesai, terklaimBelumSelesai, mulaiBackup, backupSekali };
 }
 
 module.exports = { buatFase1 };

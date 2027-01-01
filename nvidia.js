@@ -70,66 +70,106 @@ function bersihkanJawaban(teks) {
 
 // Baca stream SSE OpenAI-compatible: panggil onParsial(teksKumulatif)
 // tiap potongan delta masuk. Mengembalikan teks utuh. Baris rusak
-// dilewati, bukan menggagalkan jawaban.
-async function bacaStreamSSE(res, onParsial) {
+// dilewati, bukan menggagalkan jawaban. onSelesai({finishReason,
+// sawDone}) dipanggil sekali di akhir supaya pemanggil tahu jawaban
+// terpotong batas token (finish_reason=length, kejadian nyata
+// 1 Jan 2027: daftar kemampuan berhenti di tengah kalimat) atau
+// stream mati tanpa [DONE]. Baris terakhir tanpa newline tetap
+// diproses, tidak dibuang.
+async function bacaStreamSSE(res, onParsial, onSelesai) {
     const decoder = new TextDecoder();
     let sisa = '';
     let utuh = '';
+    let finishReason = null;
+    let sawDone = false;
+    const prosesBaris = (barisMentah) => {
+        const baris = barisMentah.trim();
+        if (!baris.startsWith('data:')) return;
+        const muatan = baris.slice(5).trim();
+        if (!muatan) return;
+        if (muatan === '[DONE]') { sawDone = true; return; }
+        try {
+            const data = JSON.parse(muatan);
+            const pilihan = data && data.choices && data.choices[0];
+            if (!pilihan) return;
+            if (pilihan.finish_reason) finishReason = pilihan.finish_reason;
+            const delta = pilihan.delta ? pilihan.delta.content : '';
+            if (delta) {
+                utuh += delta;
+                if (onParsial) { try { onParsial(utuh); } catch (_) {} }
+            }
+        } catch (_) { /* baris SSE rusak: lewati */ }
+    };
     for await (const potongan of res.body) {
         sisa += decoder.decode(potongan, { stream: true });
         let idx;
         while ((idx = sisa.indexOf('\n')) >= 0) {
-            const baris = sisa.slice(0, idx).trim();
+            prosesBaris(sisa.slice(0, idx));
             sisa = sisa.slice(idx + 1);
-            if (!baris.startsWith('data:')) continue;
-            const muatan = baris.slice(5).trim();
-            if (!muatan || muatan === '[DONE]') continue;
-            try {
-                const data = JSON.parse(muatan);
-                const delta = data && data.choices && data.choices[0] && data.choices[0].delta
-                    ? data.choices[0].delta.content : '';
-                if (delta) {
-                    utuh += delta;
-                    if (onParsial) { try { onParsial(utuh); } catch (_) {} }
-                }
-            } catch (_) { /* baris SSE rusak: lewati */ }
         }
     }
+    sisa += decoder.decode();
+    if (sisa.trim()) prosesBaris(sisa);
+    if (onSelesai) { try { onSelesai({ finishReason, sawDone }); } catch (_) {} }
     return utuh;
 }
 
+const PESAN_LANJUTKAN = 'Jawabanmu terpotong karena batas token. Lanjutkan PERSIS dari titik terakhir jawaban di atas, tanpa mengulang dan tanpa kata pembuka, lalu selesaikan dengan ringkas.';
+
 async function mintaModel(key, model, prompt, maxTokens, fetchImpl, timeoutMs, onParsial) {
-    const body = {
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        max_tokens: maxTokens,
-        temperature: 0.8,
-        // Thinking mati untuk kedua model: jawaban langsung keluar,
-        // tidak habis di penalaran (penyebab lambat/kosong terukur).
-        chat_template_kwargs: { enable_thinking: false, force_nonempty_content: true },
-    };
-    if (onParsial) body.stream = true;
-    const res = await fetchImpl(ENDPOINT, {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) {
-        const err = new Error('NVIDIA HTTP ' + res.status + ' (' + model + ')');
-        err.status = res.status;
-        throw err;
+    const messages = [{ role: 'user', content: prompt }];
+    let utuh = '';
+    // Maksimal 2x lanjutan: jawaban terpotong batas token / stream
+    // mati dilanjutkan, bukan ditampilkan berhenti di tengah kalimat.
+    for (let percobaan = 0; percobaan <= 2; percobaan++) {
+        const body = {
+            model,
+            messages,
+            max_tokens: percobaan === 0 ? maxTokens : Math.max(maxTokens, 900),
+            temperature: 0.8,
+            // Thinking mati untuk kedua model: jawaban langsung keluar,
+            // tidak habis di penalaran (penyebab lambat/kosong terukur).
+            chat_template_kwargs: { enable_thinking: false, force_nonempty_content: true },
+        };
+        if (onParsial) body.stream = true;
+        const res = await fetchImpl(ENDPOINT, {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) {
+            const err = new Error('NVIDIA HTTP ' + res.status + ' (' + model + ')');
+            err.status = res.status;
+            throw err;
+        }
+        let isi = '';
+        let meta = { finishReason: null, sawDone: true };
+        if (onParsial && res.body && /text\/event-stream/.test(res.headers.get('content-type') || '')) {
+            const dasar = utuh;
+            isi = await bacaStreamSSE(res,
+                (parsial) => { try { onParsial(dasar + parsial); } catch (_) {} },
+                (m) => { meta = m; });
+        } else {
+            const data = await res.json();
+            const pilihan = data && data.choices && data.choices[0];
+            isi = pilihan && pilihan.message ? pilihan.message.content || '' : '';
+            meta = { finishReason: pilihan ? pilihan.finish_reason : null, sawDone: true };
+            if (onParsial && isi) { try { onParsial(utuh + isi); } catch (_) {} }
+        }
+        utuh += isi;
+        const terpotong = meta.finishReason === 'length' || (onParsial && !meta.sawDone && !meta.finishReason);
+        if (!terpotong || !utuh.trim()) break;
+        if (percobaan === 2) {
+            console.log('NVIDIA jawaban tetap terpotong setelah lanjutan, ekor dirapikan (' + model + ')');
+            utuh = require('./mengalir.js').rapikanTerpotong(utuh);
+            break;
+        }
+        console.log('NVIDIA jawaban terpotong (' + (meta.finishReason || 'stream mati') + '), meminta lanjutan ' + (percobaan + 1) + ' (' + model + ')');
+        messages.push({ role: 'assistant', content: utuh });
+        messages.push({ role: 'user', content: PESAN_LANJUTKAN });
     }
-    let isi;
-    if (onParsial && res.body && /text\/event-stream/.test(res.headers.get('content-type') || '')) {
-        isi = await bacaStreamSSE(res, onParsial);
-    } else {
-        const data = await res.json();
-        isi = data && data.choices && data.choices[0] && data.choices[0].message
-            ? data.choices[0].message.content : '';
-        if (onParsial && isi) { try { onParsial(isi); } catch (_) {} }
-    }
-    const teks = bersihkanJawaban(isi);
+    const teks = bersihkanJawaban(utuh);
     if (!teks) throw new Error('NVIDIA jawaban kosong (' + model + ')');
     return teks;
 }

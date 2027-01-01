@@ -124,23 +124,57 @@ function bacaKeyGroq() {
 async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000, onParsial = null) {
     const key = bacaKeyGroq();
     if (!key) throw new Error('key kosong');
-    const body = { model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, temperature: 0.8 };
-    if (onParsial) body.stream = true;
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        // Abort beneran (dulu Promise.race: request tetap jalan di latar).
-        signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) throw new Error('Groq HTTP ' + res.status);
-    if (onParsial && res.body && /text\/event-stream/.test(res.headers.get('content-type') || '')) {
-        const teks = await bacaStreamSSE(res, onParsial);
-        if (!teks.trim()) throw new Error('Groq jawaban kosong');
-        return teks;
+    const messages = [{ role: 'user', content: prompt }];
+    let utuh = '';
+    // Maksimal 2x lanjutan (1 Jan 2027): gpt-oss menghabiskan
+    // max_tokens termasuk token penalaran, jawaban panjang berhenti
+    // di tengah kalimat dengan finish_reason=length (terbukti di DM
+    // owner). Terpotong = minta lanjutan, bukan tampil apa adanya.
+    for (let percobaan = 0; percobaan <= 2; percobaan++) {
+        const body = {
+            model: 'openai/gpt-oss-120b', messages,
+            max_tokens: percobaan === 0 ? maxTokens : Math.max(maxTokens, 900),
+            temperature: 0.8,
+            // Penalaran seperlunya: token habis buat jawaban, bukan mikir.
+            reasoning_effort: 'low',
+        };
+        if (onParsial) body.stream = true;
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            // Abort beneran (dulu Promise.race: request tetap jalan di latar).
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) throw new Error('Groq HTTP ' + res.status);
+        let isi = '';
+        let meta = { finishReason: null, sawDone: true };
+        if (onParsial && res.body && /text\/event-stream/.test(res.headers.get('content-type') || '')) {
+            const dasar = utuh;
+            isi = await bacaStreamSSE(res,
+                (parsial) => { try { onParsial(dasar + parsial); } catch (_) {} },
+                (m) => { meta = m; });
+        } else {
+            const data = await res.json();
+            const pilihan = data && data.choices && data.choices[0];
+            isi = pilihan && pilihan.message ? pilihan.message.content || '' : '';
+            meta = { finishReason: pilihan ? pilihan.finish_reason : null, sawDone: true };
+            if (onParsial && isi) { try { onParsial(utuh + isi); } catch (_) {} }
+        }
+        utuh += isi;
+        const terpotong = meta.finishReason === 'length' || (onParsial && !meta.sawDone && !meta.finishReason);
+        if (!terpotong || !utuh.trim()) break;
+        if (percobaan === 2) {
+            console.log('Groq jawaban tetap terpotong setelah lanjutan, ekor dirapikan');
+            utuh = mengalir.rapikanTerpotong(utuh);
+            break;
+        }
+        console.log('Groq jawaban terpotong (' + (meta.finishReason || 'stream mati') + '), meminta lanjutan ' + (percobaan + 1));
+        messages.push({ role: 'assistant', content: utuh });
+        messages.push({ role: 'user', content: 'Jawabanmu terpotong karena batas token. Lanjutkan PERSIS dari titik terakhir jawaban di atas, tanpa mengulang dan tanpa kata pembuka, lalu selesaikan dengan ringkas.' });
     }
-    const data = await res.json();
-    return data.choices[0].message.content;
+    if (!utuh.trim()) throw new Error('Groq jawaban kosong');
+    return utuh;
 }
 
 // HuezaAI dev (31 Des 2026): rantai otak teks NVIDIA (utama, bila key sudah
@@ -167,6 +201,33 @@ async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null) {
 // - teks parsial disaring mantra + kerahasiaan sebelum tampil;
 // - final selalu teks utuh persis seperti sebelumnya; kalau edit
 //   gagal, pemanggil fallback kirim biasa (jawaban tidak hilang).
+// Catatan jawaban parsial yang sedang tampil (1 Jan 2027): kalau
+// proses mati di tengah streaming, startup tahu pesan parsial mana
+// yang menggantung dan pesan pemicu mana yang harus diulang sekali,
+// supaya tidak ada jawaban berhenti di tengah kalimat selamanya.
+const FILE_TERPUTUS = path.join(__dirname, 'jawaban-terputus.json');
+function bacaTerputus() {
+    try { const d = JSON.parse(fs.readFileSync(FILE_TERPUTUS, 'utf8')); return Array.isArray(d) ? d : []; }
+    catch (_) { return []; }
+}
+function simpanTerputus(daftar) {
+    try {
+        const tmp = FILE_TERPUTUS + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(daftar));
+        fs.renameSync(tmp, FILE_TERPUTUS);
+    } catch (e) { console.log('Simpan catatan terputus gagal:', e.message); }
+}
+function catatTerputus(pemicuId, channelId, parsialId) {
+    const daftar = bacaTerputus().filter(x => x.pemicuId !== pemicuId);
+    daftar.push({ pemicuId, channelId, parsialId, sejak: Date.now() });
+    simpanTerputus(daftar.slice(-20));
+}
+function hapusTerputus(pemicuId) {
+    const daftar = bacaTerputus();
+    const sisa = daftar.filter(x => x.pemicuId !== pemicuId);
+    if (sisa.length !== daftar.length) simpanTerputus(sisa);
+}
+
 function buatPengalir(message) {
     let pesan = null;
     let terakhirEdit = 0;
@@ -180,6 +241,7 @@ function buatPengalir(message) {
     // (kejadian nyata di DM owner). Selama satu kirim/edit berjalan,
     // potongan berikutnya hanya menimpa pending.
     let sedangKirim = false;
+    let finalDikirim = false;
     const embedParsial = (teks) => new EmbedBuilder().setColor('#2b2d31')
         .setAuthor({ name: 'Hueza AI', iconURL: client.user.displayAvatarURL() })
         .setDescription(mengalir.tampilanParsial(teks).slice(0, 4096))
@@ -190,6 +252,15 @@ function buatPengalir(message) {
         try {
             if (!pesan) {
                 pesan = await message.reply({ embeds: [embedParsial(teks)] });
+                // Parsial mendarat setelah final terkirim (balapan REST):
+                // hapus parsialnya, satu pemicu = satu pesan bot.
+                if (finalDikirim) {
+                    const terlambat = pesan; pesan = null;
+                    await terlambat.delete().catch(() => {});
+                    console.log('Parsial terlambat dihapus (final sudah terkirim):', terlambat.id);
+                    return;
+                }
+                catatTerputus(message.id, message.channel.id, pesan.id);
             } else {
                 await pesan.edit({ embeds: [embedParsial(teks)] });
             }
@@ -241,11 +312,20 @@ function buatPengalir(message) {
                 }, jeda);
             }
         },
-        berhenti() {
+        // Async: tunggu kirim/edit parsial yang masih terbang selesai
+        // dulu, supaya parsial tidak mendarat SETELAH edit final dan
+        // menimpa jawaban utuh dengan teks setengah jadi.
+        async berhenti() {
             selesai = true;
             if (timer) { clearTimeout(timer); timer = null; }
             pending = null;
+            // Tunggu parsial yang masih terbang mendarat supaya final
+            // mengedit pesan yang sama, bukan membuat pesan kedua
+            // (kejadian nyata: parsial 303 char + final terpisah).
+            const batas = Date.now() + 20000;
+            while (sedangKirim && Date.now() < batas) await new Promise(r => setTimeout(r, 50));
         },
+        tandaiFinal() { finalDikirim = true; },
     };
 }
 
@@ -288,6 +368,11 @@ async function tanganiPesan(message) {
         // Fase 1: statistik agregat saja (nama fitur + latensi), isi
         // pesan tidak disimpan. Pesan non-pemicu tidak dihitung.
         if (message.__fitur) fase1.catat(message.__fitur, !message.__gagal, Date.now() - mulaiMs);
+        // Handler tuntas (termasuk error yang sudah ditangani di dalam):
+        // pesan ini selesai, tidak boleh dijawab ulang. Kalau proses
+        // mati sebelum baris ini, klaim tertinggal dan startup
+        // mengulanginya sekali.
+        if (message.__diklaim) fase1.tandaiSelesai(message.id);
         if (message.__timerTyping) { clearInterval(message.__timerTyping); message.__timerTyping = null; }
     }
 }
@@ -365,6 +450,7 @@ async function tanganiPesanInti(message) {
         console.log('Pesan dobel dilewati (sudah ditangani sebelum restart):', message.id);
         return;
     }
+    if (!message.__dariWeb) message.__diklaim = true;
     message.__fitur = adaPesanSuara ? 'PESAN_SUARA' : 'CHAT';
 
     const userId = message.author.id;
@@ -1373,7 +1459,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         const onParsial = pengalir ? (teks) => pengalir.terima(teks) : null;
         if (!bagianAudio) {
             try {
-                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : 450, modeSuruh, onParsial);
+                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : 1000, modeSuruh, onParsial);
                 response = { text: hasilOtak.text };
                 modelDipakai = hasilOtak.model;
             } catch (e) { console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message); }
@@ -1381,7 +1467,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         if (!response && modeSuruh && Date.now() >= (global.__flashKuotaSampai || 0)) {
             try {
                 response = await Promise.race([
-                    ai.models.generateContent({ model: 'gemini-3.8-flash', contents: bagianAudio ? [{ text: promptFinal }, bagianAudio] : promptFinal, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } }),
+                    ai.models.generateContent({ model: 'gemini-3.8-flash', contents: bagianAudio ? [{ text: promptFinal }, bagianAudio] : promptFinal, config: { maxOutputTokens: modeSuruh ? 3000 : 1000 } }),
                     new Promise((_, tolak) => setTimeout(() => tolak(new Error('timeout 8 detik')), 8000))
                 ]);
                 modelDipakai = 'gemini-3.8-flash';
@@ -1395,7 +1481,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                 kesehatan.catatError('gemini-flash', e);
             }
         }
-        if (!response) response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: bagianAudio ? [{ text: promptFinal }, bagianAudio] : promptFinal, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } });
+        if (!response) response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: bagianAudio ? [{ text: promptFinal }, bagianAudio] : promptFinal, config: { maxOutputTokens: modeSuruh ? 3000 : 1000 } });
         // AI minta cari internet sendiri: cari lalu tanya ulang sekali.
         const mintaCari = response.text && response.text.match(/\[CARI:([^\]]+)\]/);
         if (mintaCari && !hasilCari) {
@@ -1406,8 +1492,8 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                     // Prompt jawab-dari-sumber dibuat ringkas, tidak
                     // mengulang seluruh prompt sistem + konteks.
                     const prompt2 = 'Kamu HuezaAI. Jawab pertanyaan pengguna HANYA dari sumber browsing ini, bahasa Indonesia santai dan singkat, sebutkan nomor sumber [1] dan linknya. Kalau sumber tidak membuktikan, katakan tidak tahu. JANGAN keluarkan mantra CARI lagi.\n\nPertanyaan: ' + actualMessage + formatSumber(jelajah);
-                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : 450, modeSuruh, onParsial); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
-                    catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } }); }
+                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : 1000, modeSuruh, onParsial); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
+                    catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 1000 } }); }
                 }
             } catch (e) { console.log('Cari atas permintaan AI gagal:', e.message); }
         }
@@ -1722,7 +1808,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         // jawabannya layak, simulasi progresif singkat dari teks
         // final (provider non-streaming, mis. Gemini fallback).
         // Selain itu persis perilaku lama: satu reply embed + file.
-        if (pengalir) pengalir.berhenti();
+        if (pengalir) await pengalir.berhenti();
         const adaGambarEmbed = !!(showIcon && !isDM && message.guild && message.guild.iconURL());
         if (pengalir && pengalir.pesan) {
             try {
@@ -1741,7 +1827,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                         .setAuthor({ name: 'Hueza AI', iconURL: client.user.displayAvatarURL() })
                         .setDescription(mengalir.tampilanParsial(potongan).slice(0, 4096))
                         .setFooter({ text: 'AI Mode' }).setTimestamp();
-                    if (!pesanProgresif) pesanProgresif = await message.reply({ embeds: [embedLangkah] });
+                    if (!pesanProgresif) { pesanProgresif = await message.reply({ embeds: [embedLangkah] }); catatTerputus(message.id, message.channel.id, pesanProgresif.id); }
                     else await pesanProgresif.edit({ embeds: [embedLangkah] });
                     await new Promise(r => setTimeout(r, 1000));
                 }
@@ -1757,21 +1843,120 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         } else {
             await message.reply({ embeds: [embedAI], files: lampiranFile });
         }
+        // Final sudah terkirim utuh: catatan terputus tidak perlu lagi.
+        if (pengalir) pengalir.tandaiFinal();
+        hapusTerputus(message.id);
     } catch (error) {
         message.__gagal = true;
         console.log('AI gagal total:', error.message);
         kesehatan.catatError('ai-total', error);
-        if (pengalir) pengalir.berhenti();
+        if (pengalir) await pengalir.berhenti();
         if (pengalir && pengalir.pesan) {
             await pengalir.pesan.edit({ content: 'Terjadi kendala dalam memproses pemikiran saya.', embeds: [] })
                 .catch(() => message.reply({ content: 'Terjadi kendala dalam memproses pemikiran saya.' }).catch(() => {}));
         } else {
             await message.reply({ content: `Terjadi kendala dalam memproses pemikiran saya.` }).catch(() => {});
         }
+        hapusTerputus(message.id);
     }
 }
 client.on('messageCreate', (message) => { tanganiPesan(message).catch(e => { console.log('tanganiPesan gagal:', e.message); kesehatan.catatError('tanganiPesan', e); }); });
 buatPanelWeb({ client, tanganiPesan, ChannelType, Collection });
+
+// Pemulihan setelah restart/ganti mesin (1 Jan 2027, permintaan Hapis:
+// tidak ada celah kelihatan). Dua bagian, keduanya dibatasi ketat:
+// 1. Jawaban parsial menggantung dari proses sebelumnya: hapus
+//    parsialnya, ulangi pesan pemicunya sekali (klaim dilepas dulu).
+// 2. Pesan pemicu yang masuk selama bot mati (30 menit terakhir,
+//    maks 10, tertua dulu): jawab hanya yang belum terjawab dan
+//    belum selesai menurut dedupe persisten.
+async function pulihkanSetelahRestart() {
+    const waktuSiap = Date.now();
+    const batas = waktuSiap - 30 * 60 * 1000;
+    // --- 1. Parsial menggantung ---
+    for (const rec of bacaTerputus()) {
+        try {
+            const channel = await client.channels.fetch(rec.channelId).catch(() => null);
+            if (!channel) { hapusTerputus(rec.pemicuId); continue; }
+            const parsial = await channel.messages.fetch(rec.parsialId).catch(() => null);
+            const deskripsi = parsial && parsial.embeds[0] ? (parsial.embeds[0].description || '') : '';
+            if (parsial && deskripsi && !deskripsi.trimEnd().endsWith('▍')) {
+                // Ternyata final sudah terkirim sebelum mati: beres.
+                fase1.tandaiSelesai(rec.pemicuId);
+                hapusTerputus(rec.pemicuId);
+                continue;
+            }
+            const pemicu = await channel.messages.fetch(rec.pemicuId).catch(() => null);
+            hapusTerputus(rec.pemicuId);
+            if (parsial) await parsial.delete().catch(() => {});
+            if (pemicu && !pemicu.author.bot) {
+                console.log('Jawaban terputus restart, mengulang pemicu:', rec.pemicuId);
+                fase1.lepasKlaim(rec.pemicuId);
+                await tanganiPesan(pemicu).catch(e => console.log('Ulang jawaban terputus gagal:', e.message));
+            } else if (parsial) {
+                await channel.send('Maaf, jawabanku tadi terputus karena restart dan pesan aslinya tidak ketemu. Tanya lagi ya. 🙏').catch(() => {});
+                fase1.tandaiSelesai(rec.pemicuId);
+            }
+        } catch (e) { console.log('Pulihkan jawaban terputus gagal:', e.message); }
+    }
+    // --- 2. Pesan pemicu selama bot mati ---
+    const kandidat = [];
+    const kumpulkan = async (channel) => {
+        try {
+            const pesan = await channel.messages.fetch({ limit: 25 });
+            const daftar = [...pesan.values()];
+            const sudahDijawab = new Set(daftar
+                .filter(m => m.author.id === client.user.id && m.reference && m.reference.messageId)
+                .map(m => m.reference.messageId));
+            for (const m of daftar) {
+                if (m.author.bot) continue;
+                if (m.createdTimestamp < batas || m.createdTimestamp >= waktuSiap) continue;
+                const isDM = m.channel.type === ChannelType.DM;
+                const pemicu = isDM
+                    || m.content.toLowerCase().startsWith('-ai ')
+                    || (m.mentions && m.mentions.repliedUser && m.mentions.repliedUser.id === client.user.id);
+                if (!pemicu) continue;
+                if (sudahDijawab.has(m.id)) continue;
+                if (fase1.sudahSelesai(m.id)) continue;
+                kandidat.push(m);
+            }
+        } catch (_) { /* channel tidak bisa dibaca: lewati */ }
+    };
+    // DM: yang ada di cache + DM owner.
+    const dmChannels = new Map();
+    client.channels.cache.filter(c => c.type === ChannelType.DM).forEach(c => dmChannels.set(c.id, c));
+    if (config.ownerId) {
+        const owner = await client.users.fetch(config.ownerId).catch(() => null);
+        if (owner) {
+            const dm = await owner.createDM().catch(() => null);
+            if (dm) dmChannels.set(dm.id, dm);
+        }
+    }
+    for (const ch of dmChannels.values()) await kumpulkan(ch);
+    // Channel server: hanya yang pesan terakhirnya masih dalam jendela.
+    const waktuSnowflake = (id) => Number((BigInt(id) >> 22n) + 1420070400000n);
+    let channelDicek = 0;
+    for (const guild of client.guilds.cache.values()) {
+        for (const ch of guild.channels.cache.values()) {
+            if (channelDicek >= 60) break;
+            if (![ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.PublicThread, ChannelType.PrivateThread].includes(ch.type)) continue;
+            if (!ch.lastMessageId || waktuSnowflake(ch.lastMessageId) < batas) continue;
+            const izin = ch.permissionsFor ? ch.permissionsFor(client.user) : null;
+            if (izin && !(izin.has(PermissionsBitField.Flags.ViewChannel) && izin.has(PermissionsBitField.Flags.ReadMessageHistory) && izin.has(PermissionsBitField.Flags.SendMessages))) continue;
+            channelDicek++;
+            await kumpulkan(ch);
+        }
+    }
+    kandidat.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+    const dipilih = kandidat.slice(0, 10);
+    if (dipilih.length) console.log('Susulan setelah restart:', dipilih.length, 'pesan pemicu belum terjawab (dari', kandidat.length, 'kandidat)');
+    for (const m of dipilih) {
+        // Terklaim tapi belum selesai = terputus di proses sebelumnya:
+        // lepas klaim supaya bisa diproses sekali ini.
+        if (fase1.terklaimBelumSelesai(m.id)) fase1.lepasKlaim(m.id);
+        await tanganiPesan(m).catch(e => console.log('Susulan pesan gagal:', e.message));
+    }
+}
 
 client.once('clientReady', async () => {
     console.log(`Bot AI Murni berhasil login sebagai ${client.user.tag}`);
@@ -1782,6 +1967,7 @@ client.once('clientReady', async () => {
     pengingat.mulai(client);
     rencanaModul.mulaiPengingatRencana(client);
     client.guilds.cache.forEach(guild => guild.members.fetch().catch(console.error));
+    pulihkanSetelahRestart().catch(e => console.log('Pemulihan setelah restart gagal:', e.message));
     // Status/activity diatur panel-web (profil tersimpan); tanpa status = tanpa titik status.
 });
 

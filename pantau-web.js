@@ -101,8 +101,48 @@ function buatPantauWeb({ client, file }) {
     let daftar = [];
     try { daftar = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { daftar = []; }
     if (!Array.isArray(daftar)) daftar = [];
+    // Antrean alert persisten (1 Jan 2027): perubahan yang terdeteksi
+    // disimpan dulu, dihapus hanya setelah terkirim. Alert tidak
+    // hilang kalau bot mati/gagal kirim, dan tidak dobel.
+    const fileAlert = file.replace(/\.json$/, '-alert.json');
+    let antreAlert = [];
+    try { antreAlert = JSON.parse(fs.readFileSync(fileAlert, 'utf8')); } catch { antreAlert = []; }
+    if (!Array.isArray(antreAlert)) antreAlert = [];
+    const simpanAlert = () => { try { fs.writeFileSync(fileAlert, JSON.stringify(antreAlert, null, 2)); } catch (e) { console.log('Gagal simpan antrean alert:', e.message); } };
 
     const simpan = () => { try { fs.writeFileSync(file, JSON.stringify(daftar, null, 2)); } catch (e) { console.log('Gagal simpan pantauan web:', e.message); } };
+
+    let sedangKirimAlert = false;
+    async function kirimAntreAlert() {
+        if (sedangKirimAlert) return;
+        sedangKirimAlert = true;
+        try {
+            for (const a of [...antreAlert]) {
+                if ((a.percobaan || 0) >= 10 || Date.now() - a.dibuat > 24 * 60 * 60 * 1000) {
+                    antreAlert = antreAlert.filter(x => x !== a); simpanAlert(); continue;
+                }
+                try {
+                    const channel = await client.channels.fetch(a.channelId).catch(() => null);
+                    if (!channel) throw new Error('channel tidak ketemu');
+                    let files = [];
+                    if ((a.percobaan || 0) === 0) {
+                        try {
+                            const { screenshotWeb } = require('./browser-web.js');
+                            const ss = await screenshotWeb(a.url);
+                            files = [{ attachment: ss.buffer, name: 'tampilan-web.png' }];
+                        } catch (e) { console.log('Screenshot pantauan gagal:', e.message); }
+                    }
+                    await channel.send({ content: a.konten, files });
+                    antreAlert = antreAlert.filter(x => x !== a);
+                    simpanAlert();
+                } catch (e) {
+                    a.percobaan = (a.percobaan || 0) + 1;
+                    simpanAlert();
+                    console.log('Gagal kirim notif pantauan (percobaan', a.percobaan + '):', e.message);
+                }
+            }
+        } finally { sedangKirimAlert = false; }
+    }
 
     async function tambah(rawUrl, channelId, userId) {
         const url = await urlAman(rawUrl);
@@ -134,17 +174,15 @@ function buatPantauWeb({ client, file }) {
                 p.teks = isi.teks;
                 p.judul = isi.judul || p.judul;
                 simpan();
-                const channel = await client.channels.fetch(p.channelId).catch(() => null);
-                if (channel) {
-                    let files = [];
-                    try {
-                        const { screenshotWeb } = require('./browser-web.js');
-                        const ss = await screenshotWeb(p.url);
-                        files = [{ attachment: ss.buffer, name: 'tampilan-web.png' }];
-                    } catch (e) { console.log('Screenshot pantauan gagal:', e.message); }
-                    await channel.send({ content: '🔔 **Isi web berubah!**\n' + (p.judul ? '**' + p.judul + '**\n' : '') + p.url + contoh, files }).catch(e => console.log('Gagal kirim notif pantauan:', e.message));
-                }
+                antreAlert.push({
+                    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+                    channelId: p.channelId, url: p.url,
+                    konten: '🔔 **Isi web berubah!**\n' + (p.judul ? '**' + p.judul + '**\n' : '') + p.url + contoh,
+                    dibuat: Date.now(), percobaan: 0,
+                });
+                simpanAlert();
                 console.log('Pantauan web berubah:', p.url);
+                await kirimAntreAlert();
             }
         } catch (e) {
             console.log('Pantauan web gagal cek', p.url, '-', e.message);
@@ -154,7 +192,13 @@ function buatPantauWeb({ client, file }) {
     let timer = null;
     function mulai() {
         if (timer) return;
+        // Startup: kirim alert tertunda + cek langsung, supaya
+        // perubahan selama bot mati ketahuan sekarang, bukan semenit lagi.
+        kirimAntreAlert().catch(e => console.log('Kirim alert tertunda gagal:', e.message));
+        (async () => { for (const p of [...daftar]) await periksaSatu(p); })()
+            .catch(e => console.log('Cek pantauan awal gagal:', e.message));
         timer = setInterval(async () => {
+            await kirimAntreAlert();
             for (const p of [...daftar]) await periksaSatu(p);
         }, INTERVAL_MS);
         console.log('Pemantau web aktif:', daftar.length, 'pantauan, cek tiap', INTERVAL_MS / 1000, 'detik');

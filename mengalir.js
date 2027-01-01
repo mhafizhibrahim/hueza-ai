@@ -83,6 +83,31 @@ function layakProgresif(teks, opsi = {}) {
     return t.length >= 200 && t.length <= 4096;
 }
 
+// Jawaban yang tetap terpotong setelah semua usaha lanjutan: buang
+// ekor kalimat/butir yang belum selesai supaya pesan final tidak
+// berhenti di tengah kalimat. Hanya dipakai saat provider mengaku
+// finish_reason=length / stream mati, bukan untuk teks normal.
+function rapikanTerpotong(teks) {
+    let t = String(teks || '').trimEnd();
+    if (!t) return t;
+    // Sudah berakhir rapi (tanda baca akhir / pagar kode tertutup).
+    if (/[.!?…)"']$/.test(t) || t.endsWith('```')) return t;
+    const batas = Math.max(
+        t.lastIndexOf('\n'),
+        t.lastIndexOf('. '),
+        t.lastIndexOf('! '),
+        t.lastIndexOf('? '),
+    );
+    if (batas >= t.length * 0.4) t = t.slice(0, batas + (t[batas] === '\n' ? 0 : 1)).trimEnd();
+    // Sisa butir menggantung tanpa penutup bold (mis. "- **Setup &")
+    // dibuang; baris utuh yang sudah selesai tidak disentuh.
+    const barisTerakhir = t.slice(t.lastIndexOf('\n') + 1);
+    if (/^[-*•]\s/.test(barisTerakhir) && (barisTerakhir.match(/\*\*/g) || []).length % 2 === 1) {
+        t = t.slice(0, t.lastIndexOf('\n')).trimEnd();
+    }
+    return t;
+}
+
 // Tampilan parsial: tutup pagar kode yang belum tertutup supaya
 // markdown tidak rusak selama mengalir, tambah kursor mengetik.
 function tampilanParsial(teks) {
@@ -92,4 +117,4 @@ function tampilanParsial(teks) {
     return t + ' ▍';
 }
 
-module.exports = { saringParsial, potongDiBatas, rencanaLangkah, layakProgresif, tampilanParsial, POLA_MANTRA };
+module.exports = { saringParsial, potongDiBatas, rencanaLangkah, layakProgresif, tampilanParsial, rapikanTerpotong, POLA_MANTRA };

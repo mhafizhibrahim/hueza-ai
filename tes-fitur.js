@@ -676,6 +676,24 @@ const videoLirik = require('./video.js');
         const utuh = await bacaStreamSSE(res, t => parsial.push(t));
         return utuh === 'Halo dunia' && parsial.join('|') === 'Halo |Halo dunia';
     });
+    await tes('Mengalir: parser SSE lapor finish_reason + baris ekor tanpa newline', async () => {
+        const { bacaStreamSSE } = require('./nvidia.js');
+        const baris = [
+            'data: {"choices":[{"delta":{"content":"Awal "}}]}',
+            'data: {"choices":[{"delta":{"content":"terpotong"},"finish_reason":"length"}]}',
+        ].join('\n'); // tanpa newline/[DONE] di akhir, seperti stream mati
+        const res = new Response(baris, { headers: { 'content-type': 'text/event-stream' } });
+        let meta = null;
+        const utuh = await bacaStreamSSE(res, null, m => { meta = m; });
+        return utuh === 'Awal terpotong' && meta && meta.finishReason === 'length' && meta.sawDone === false;
+    });
+    await tes('Mengalir: ekor terpotong dirapikan, teks utuh tidak diubah', async () => {
+        const m = require('./mengalir.js');
+        const terpotong = 'Siap! Ini kemampuanku:\n- **Setup**: bikin channel dan role.\n- **Moderasi**: kick dan ban.\n- **Setup & konfigurasi';
+        const rapi = m.rapikanTerpotong(terpotong);
+        return rapi.endsWith('kick dan ban.')
+            && m.rapikanTerpotong('Jawaban selesai.') === 'Jawaban selesai.';
+    });
     await tes('Rencana: besok ujian jam 7 terparse WIB', async () => {
         const r = require('./rencana.js');
         const kini = Date.UTC(2027, 0, 1, 7, 0); // 1 Jan 2027 14.00 WIB
