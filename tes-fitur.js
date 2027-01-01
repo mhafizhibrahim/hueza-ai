@@ -980,6 +980,8 @@ const videoLirik = require('./video.js');
             && u.teksGagal().includes('nggak kujawab pakai model lain diam-diam')
             && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('MODE UNC AKTIF')
             && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('rahasia owner')
+            && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('Cheat game biasa boleh dibahas')
+            && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('cheat yang merugikan orang lain tidak boleh dibantu')
             && !require('./prompt.js').buatPromptSistem({ pesan: 'halo' }).includes('MODE UNC AKTIF');
     });
     console.log(hasil.join('\n'));
