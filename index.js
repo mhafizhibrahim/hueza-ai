@@ -174,12 +174,19 @@ function buatPengalir(message) {
     let pending = null;
     let timer = null;
     let selesai = false;
+    // HuezaAI dev (1 Jan 2027): kunci kirim. Tanpa ini, potongan stream
+    // yang datang selagi reply pertama masih terbang semuanya melihat
+    // pesan==null dan masing-masing membuat pesan baru = spam embed
+    // (kejadian nyata di DM owner). Selama satu kirim/edit berjalan,
+    // potongan berikutnya hanya menimpa pending.
+    let sedangKirim = false;
     const embedParsial = (teks) => new EmbedBuilder().setColor('#2b2d31')
         .setAuthor({ name: 'Hueza AI', iconURL: client.user.displayAvatarURL() })
         .setDescription(mengalir.tampilanParsial(teks).slice(0, 4096))
         .setFooter({ text: 'AI Mode' }).setTimestamp();
     async function tampilkan(teks) {
-        if (selesai) return;
+        if (selesai || sedangKirim) { if (!selesai) pending = teks; return; }
+        sedangKirim = true;
         try {
             if (!pesan) {
                 pesan = await message.reply({ embeds: [embedParsial(teks)] });
@@ -194,7 +201,24 @@ function buatPengalir(message) {
             // dibiarkan; final tetap datang (tidak hilang).
             console.log('Pengalir gagal, fallback kirim biasa:', e.message);
             selesai = true;
+            pending = null;
             if (timer) { clearTimeout(timer); timer = null; }
+        } finally {
+            sedangKirim = false;
+            // Tampilkan potongan terbaru yang antre selama kirim tadi,
+            // sekali saja dan hanya kalau tumbuh cukup.
+            if (!selesai && pending && pending.length - teksTampil.length >= 80) {
+                const t = pending; pending = null;
+                const jeda = 1200 - (Date.now() - terakhirEdit);
+                if (jeda <= 0) tampilkan(t);
+                else if (!timer) {
+                    timer = setTimeout(() => {
+                        timer = null;
+                        if (pending && !selesai) { const t2 = pending; pending = null; tampilkan(t2); }
+                    }, jeda);
+                    pending = t;
+                } else pending = t;
+            } else if (!selesai) pending = null;
         }
     }
     return {
@@ -680,8 +704,26 @@ async function tanganiPesanInti(message) {
     // Fase 1: statistik agregat khusus owner terverifikasi.
     if (/^(statistik|stats|statistik bot)$/i.test(actualMessage.trim())) {
         message.__fitur = 'STATISTIK';
-        if (!isAbsoluteOwner) return message.reply('Perintah itu khusus owner terverifikasi.');
-        return message.reply(fase1.ringkasan().slice(0, 1900));
+        const teksStatistik = isAbsoluteOwner
+            ? fase1.ringkasan().slice(0, 1900)
+            : 'Perintah itu khusus owner terverifikasi.';
+        // HuezaAI dev (1 Jan 2027): await + log + fallback channel.send,
+        // supaya kegagalan kirim tidak diam-diam (dulu reply tanpa
+        // await/log, tidak kelihatan di log apakah sampai).
+        try {
+            await message.reply(teksStatistik);
+            console.log('Statistik terkirim ke', message.author.username, isDM ? '(DM)' : '(server)');
+        } catch (e) {
+            console.log('Reply statistik gagal, coba channel.send:', e.message);
+            try {
+                await message.channel.send(teksStatistik);
+                console.log('Statistik terkirim via channel.send ke', message.author.username);
+            } catch (e2) {
+                message.__gagal = true;
+                console.log('Statistik gagal terkirim total:', e2.message);
+            }
+        }
+        return;
     }
     // Fase 1 batas jujur voice: audio voice tidak bisa jalan dari host
     // ini (UDP terblokir, teruji 30 Des 2026). Tolak terang-terangan
