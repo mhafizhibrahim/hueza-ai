@@ -23,6 +23,11 @@ function buatPenjagaOwner({ ownerId = '', alias = [] } = {}) {
             || /\bid\s+(owner|pemilik)\s+(lu|lo|kamu|mu)\b/.test(t);
         if (!soalBot && /\b(owner|pemilik)\s+(server|guild)\b/.test(t)) return false;
         if (soalBot) return true;
+        // Pembuat aplikasi/produk LAIN bukan rahasia (regresi 1 Jan 2027:
+        // "pembuat sonivnya siapa" dijawab rahasia). Rahasia hanya untuk
+        // pencipta/owner bot ini; produk lain dijawab AI seperti biasa.
+        if (/\b(pencipta|pembuat|developer|owner|pemilik)\s+(dari\s+)?(?!lu\b|lo\b|kamu\b|mu\b|huezaai\b|bot\b|server\b|guild\b|ini\b)[a-z0-9]/.test(t)) return false;
+        if (/\bsiapa\b[^.!?]{0,30}\b(pencipta|pembuat|developer)\s+(dari\s+)?(?!lu\b|lo\b|kamu\b|mu\b|huezaai\b|bot\b)[a-z0-9]/.test(t)) return false;
         // Klaim/pertanyaan "gua owner ... kan?" juga dialihkan, tapi klaim
         // yang disertai perintah kerja dibiarkan ke scanner + handler perintah.
         const klaimTanya = /\b(aku|saya|gue|gua|gw|gwe|ane)\b[^.!?]{0,30}\b(owner|pemilik|pencipta|pembuat)\b[^.!?]{0,30}(\bkan\b|\bapa\s+bukan\b|\bbukan\b|\bya\b|\?|\s*$)/.test(t)

@@ -164,12 +164,22 @@ function ruteCepat(teks, konteks = {}) {
     if (/\b(setup|bangun|sesuaikan|rapikan)\b.*\bserver\b/i.test(t) && /\b(tolong|setup|bangun|sesuaikan|rapikan|buatkan|bikinkan)\b/i.test(t))
         return { intent: 'SETUP', params: {}, sumber: 'cepat' };
 
-    if (/https?:\/\//i.test(t) && /\b(ss|screenshot|pantau|monitor|klik|foto web)\b/i.test(t))
+    // Screenshot/pantau/klik: URL penuh ATAU domain telanjang (youtube.com).
+    // Regresi 1 Jan 2027: "ss web youtube.com" jatuh ke NGOBROL lalu AI
+    // malah kirim lagu, karena domain tanpa https:// tidak dikenali.
+    if (/(https?:\/\/|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(\/\S*)?)/i.test(t) && /\b(ss|screenshot|pantau|monitor|klik|foto web)\b/i.test(t))
         return { intent: 'AKSI_SERVER', params: {}, sumber: 'cepat' };
     if (/\b(buat|bikin|buatkan|bikinkan|gambar|lukis)\b.*\b(gambar|logo|ilustrasi|wallpaper)\b/i.test(t) || /^buatkan logo\b/i.test(t))
         return { intent: 'GAMBAR', params: {}, sumber: 'cepat' };
     if (/^(ingatkan|pengingat|alarm)\b/i.test(t))
         return { intent: 'AKSI_SERVER', params: {}, sumber: 'cepat' };
+
+    // Pembuat/pencipta aplikasi LAIN (bukan bot ini): wajib cari web,
+    // jangan nebak/jangan rahasia (perintah Hapis 1 Jan 2027).
+    m = t.match(/\b(?:pembuat|pencipta|developer|pengembang)\s+(?:dari\s+)?([a-z0-9][a-z0-9 ._-]{0,40}?)(?:nya)?\s*(?:siapa|\?|$)/i)
+        || t.match(/\bsiapa\s+(?:pembuat|pencipta|developer|pengembang)\s+(?:dari\s+)?([a-z0-9][a-z0-9 ._-]{0,40}?)(?:nya)?\s*(?:\?|$)/i);
+    if (m && !/^(lu|lo|kamu|mu|huezaai|bot|server|guild)\b/i.test(m[1].trim()))
+        return { intent: 'BERITA', params: { kueri: m[1].trim() + ' app developer creator github' }, sumber: 'cepat' };
 
     // Berita eksplisit tanpa sinyal fitur lain.
     const sinyal = sinyalFitur(t);

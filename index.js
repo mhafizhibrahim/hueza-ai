@@ -33,6 +33,20 @@ const penyimpanKonteks = konteksModul.buatPenyimpanKonteks({ file: path.join(__d
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 const { tanyaNvidia, adaKeyNvidia } = require('./nvidia.js');
 const { buatPromptSistem } = require('./prompt.js');
+const kesehatan = require('./kesehatan.js');
+
+// Anti-crash (1 Jan 2027): error tak tertangkap dicatat ke log +
+// kesehatan, bukan mati diam-diam. unhandledRejection tidak mematikan
+// bot; uncaughtException keluar supaya systemd me-restart bersih.
+process.on('unhandledRejection', (e) => {
+    console.log('unhandledRejection:', (e && e.message) || e);
+    kesehatan.catatError('unhandledRejection', e);
+});
+process.on('uncaughtException', (e) => {
+    console.log('uncaughtException, restart bersih:', (e && e.message) || e);
+    kesehatan.catatError('uncaughtException', e);
+    setTimeout(() => process.exit(1), 300);
+});
 
 const ai = new GoogleGenAI({ apiKey: config.geminiKey });
 
@@ -91,14 +105,25 @@ client.on('messageReactionAdd', async (reaction, user) => {
 });
 
 
-async function tanyaGroq(prompt, maxTokens) {
-    const fs = require('fs');
-    const key = fs.readFileSync(__dirname + '/groq-key.txt', 'utf8').trim();
+// Cache key Groq per mtime (panel bisa ganti tanpa restart).
+let cacheKeyGroq = { mtimeMs: -1, nilai: '' };
+function bacaKeyGroq() {
+    const berkas = __dirname + '/groq-key.txt';
+    const mtimeMs = fs.statSync(berkas).mtimeMs;
+    if (cacheKeyGroq.mtimeMs !== mtimeMs) {
+        cacheKeyGroq = { mtimeMs, nilai: fs.readFileSync(berkas, 'utf8').trim() };
+    }
+    return cacheKeyGroq.nilai;
+}
+async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000) {
+    const key = bacaKeyGroq();
     if (!key) throw new Error('key kosong');
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, temperature: 0.8 })
+        body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, temperature: 0.8 }),
+        // Abort beneran (dulu Promise.race: request tetap jalan di latar).
+        signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error('Groq HTTP ' + res.status);
     const data = await res.json();
@@ -111,15 +136,13 @@ async function tanyaGroq(prompt, maxTokens) {
 async function tanyaOtakTeks(prompt, maxTokens, modeSuruh) {
     if (adaKeyNvidia(config)) {
         try {
-            // Batas tunggu pendek: obrolan 8 detik, perintah aksi 20 detik.
+            // Batas tunggu pendek (1 Jan 2027, dari data log: median
+            // NVIDIA 1,2 dtk): obrolan 5 detik, perintah aksi 15 detik.
             // Lewat itu langsung Groq, jawaban tidak boleh menggantung.
-            return await tanyaNvidia(prompt, maxTokens, { config, timeoutMs: modeSuruh ? 20000 : 8000 });
-        } catch (e) { console.log('NVIDIA gagal, jatuh ke Groq:', e.message); }
+            return await tanyaNvidia(prompt, maxTokens, { config, timeoutMs: modeSuruh ? 15000 : 5000 });
+        } catch (e) { console.log('NVIDIA gagal, jatuh ke Groq:', e.message); kesehatan.catatError('nvidia', e); }
     }
-    const teks = await Promise.race([
-        tanyaGroq(prompt, maxTokens),
-        new Promise((_, tolak) => setTimeout(() => tolak(new Error('timeout Groq 15 detik')), 15000))
-    ]);
+    const teks = await tanyaGroq(prompt, maxTokens, modeSuruh ? 15000 : 10000);
     return { text: teks, model: 'groq-gpt-oss-120b' };
 }
 
@@ -135,12 +158,24 @@ client.on('guildMemberAdd', async (member) => {
     } catch (e) { console.log('Welcome gagal:', e.message); }
 });
 
+// Cache antispam.json per mtime: tidak di-parse di setiap pesan guild.
+let cacheAntispam = { mtimeMs: -1, data: {} };
+function bacaAntispam() {
+    try {
+        const berkas = __dirname + '/antispam.json';
+        const mtimeMs = fs.statSync(berkas).mtimeMs;
+        if (cacheAntispam.mtimeMs !== mtimeMs) {
+            cacheAntispam = { mtimeMs, data: JSON.parse(fs.readFileSync(berkas, 'utf8')) };
+        }
+    } catch (_) {}
+    return cacheAntispam.data;
+}
+
 async function tanganiPesan(message) {
     if (message.author.bot) return;
     if (message.guild && !message.__dariWeb) {
         try {
-            const fs = require('fs');
-            const data = JSON.parse(fs.readFileSync(__dirname + '/antispam.json', 'utf8'));
+            const data = bacaAntispam();
             if (data[message.guild.id]) {
                 const spamLink = /(discord\.gg\/|free nitro|nitro gratis|steamcommunity\.com\/gift|bit\.ly|tinyurl)/i.test(message.content);
                 const berulang = message.content.length > 5 && global.__pesanTerakhir?.[message.author.id] === message.content;
@@ -166,9 +201,7 @@ async function tanganiPesan(message) {
         if (naik) { const embed = new EmbedBuilder().setTitle('🎉 Naik Level!').setDescription(`<@${message.author.id}> sekarang **Level ${naik}**! Terus aktif ya.`).setThumbnail(message.author.displayAvatarURL()).setColor(0xfee75c).setTimestamp(); message.channel.send({ embeds: [embed] }).catch(() => {}); }
     }
     if (message.guild && message.content.length < 60 && (ruteCepat(message.content.replace(/^-ai\s+/i, ''), {}) || {}).intent === 'LEVEL') {
-        const fs = require('fs');
-        let data = {}; try { data = JSON.parse(fs.readFileSync(__dirname + '/xp.json', 'utf8')); } catch (_) {}
-        const saya = data[message.guild.id + ':' + message.author.id] || { xp: 0 };
+        const saya = komunitas.xpPengguna(message.guild.id, message.author.id);
         const level = Math.floor(Math.sqrt(saya.xp / 100));
         const embed = new EmbedBuilder().setTitle('⭐ Level Kamu').setDescription(`<@${message.author.id}> — **Level ${level}** (${saya.xp} XP)`).setThumbnail(message.author.displayAvatarURL()).setColor(0xfee75c).setTimestamp();
         return message.reply({ embeds: [embed] });
@@ -223,8 +256,13 @@ async function tanganiPesan(message) {
         const fileAudit = __dirname + '/audit.log';
         const baris = `${new Date().toISOString()} | ${message.guild ? message.guild.name + '/' + message.channel.name : 'DM'} | ${message.author.username} (${userId}) | ${actualMessage.slice(0, 200)}\n`;
         fs.appendFileSync(fileAudit, baris);
-        const isi = fs.readFileSync(fileAudit, 'utf8').split('\n');
-        if (isi.length > 600) fs.writeFileSync(fileAudit, isi.slice(-500).join('\n'));
+        // Rotasi hanya tiap 50 baris (dulu seluruh file dibaca tiap pesan).
+        global.__auditHitung = (global.__auditHitung || 0) + 1;
+        if (global.__auditHitung >= 50) {
+            global.__auditHitung = 0;
+            const isi = fs.readFileSync(fileAudit, 'utf8').split('\n');
+            if (isi.length > 600) fs.writeFileSync(fileAudit, isi.slice(-500).join('\n'));
+        }
     } catch (_) {}
 
     if (!message.__dariWeb && aiCooldowns.has(userId) && Date.now() < aiCooldowns.get(userId)) {
@@ -265,12 +303,12 @@ async function tanganiPesan(message) {
             adaLampiran: message.attachments.size > 0,
             adaMention: message.mentions.users.size > 0,
             konteksSingkat: konteksSingkatRouter,
-            timeoutMs: 3500,
+            timeoutMs: 2500,
         }, async (prompt) => {
             // Klasifikasi lewat NVIDIA (terukur jauh lebih cepat dari
             // Gemini yang kuotanya sering habis), Gemini cadangan.
             if (adaKeyNvidia(config)) {
-                try { return (await tanyaNvidia(prompt, 60, { config, timeoutMs: 3000 })).text; }
+                try { return (await tanyaNvidia(prompt, 60, { config, timeoutMs: 2500 })).text; }
                 catch (_) { /* jatuh ke Gemini */ }
             }
             const k = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt, config: { maxOutputTokens: 60 } });
@@ -509,6 +547,8 @@ async function tanganiPesan(message) {
     if (penjagaOwner.tanyaPencipta(actualMessage)) {
         return message.reply(penjagaOwner.JAWABAN_RAHASIA);
     }
+
+
 
     // HuezaAI dev (31 Des 2026): rapikan channel tanpa kategori, langsung tanpa AI.
     if (!isDM && hasGodAccess && ['AKSI_SERVER', 'SETUP'].includes(intent) && /(sesuaikan|rapikan|beresin|masukkan|pindahkan)/i.test(actualMessage) && /(category|kategori)/i.test(actualMessage) && /(ga|tidak|belum|tanpa|luar)/i.test(actualMessage)) {
@@ -864,11 +904,14 @@ async function tanganiPesan(message) {
     const cmdPantau = actualMessage.match(/^(?:pantau web|pantau|monitor web)\s+(https?:\/\/\S+)$/i);
     const cmdStopPantau = actualMessage.match(/^(?:berhenti pantau|stop pantau|hapus pantauan)\s+(https?:\/\/\S+)$/i);
     const cmdDaftarPantau = /^daftar pantauan(?: web)?$/i.test(actualMessage);
-    const cmdSS = actualMessage.match(/^(?:tolong\s+)?(?:ss|screenshot|foto(?:in)?(?: web)?|tangkap layar)\b[^h]*?(https?:\/\/\S+?)(?:\s+klik\s+(.+))?$/i);
+    // Domain telanjang diterima juga ("ss web youtube.com", 1 Jan 2027):
+    // dulu wajib https:// sehingga perintahnya jatuh ke AI dan malah
+    // dijawab lagu. Normalisasi ke https:// saat dipakai di bawah.
+    const cmdSS = actualMessage.match(/^(?:tolong\s+)?(?:ss|screenshot|foto(?:in)?(?: web)?|tangkap layar)\b\s*(?:web\s+)?((?:https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:\/\S*)?)(?:\s+klik\s+(.+))?$/i);
     const cmdKlik = actualMessage.match(/^(?:tolong\s+)?klik\s+(.+?)(?:\s+di\s+|\s+)(https?:\/\/\S+)$/i)
         || (() => { const m = actualMessage.match(/^(?:buka|masuk ke)\s+(https?:\/\/\S+?)\s+(?:lalu|terus|dan)\s+klik\s+(.+)$/i); return m ? [m[0], m[2], m[1]] : null; })();
     if (/(pantau|monitor|screenshot|\bss\b|klik)/i.test(actualMessage)) console.log('Perintah web dari', message.author.username + ':', actualMessage.slice(0, 200));
-    const cmdSSTanpaUrl = /^(ss|screenshot|foto web)\b/i.test(actualMessage) && !/https?:\/\//i.test(actualMessage);
+    const cmdSSTanpaUrl = /^(ss|screenshot|foto web)\b/i.test(actualMessage) && !cmdSS;
     if (cmdSSTanpaUrl) {
         return message.reply('Web yang mana? Kasih URL-nya, contoh: `-ai ss https://contoh.com` atau sekalian klik: `-ai ss https://contoh.com klik Masuk`');
     }
@@ -887,12 +930,13 @@ async function tanganiPesan(message) {
                 const list = pantauWeb.daftarChannel(message.channel.id);
                 return message.reply(list.length ? '👀 Web yang kupantau di channel ini:\n' + list.map((p, i) => (i + 1) + '. ' + p.url).join('\n') : 'Belum ada web yang kupantau di channel ini. Suruh aku: `-ai pantau web https://contoh.com`');
             }
-            const urlSS = cmdSS ? cmdSS[1] : cmdKlik[2];
+            const urlMentah = cmdSS ? cmdSS[1] : cmdKlik[2];
+            const urlSS = /^https?:\/\//i.test(urlMentah) ? urlMentah : 'https://' + urlMentah;
             const klikTeks = cmdSS ? cmdSS[2] : cmdKlik[1];
             const hasil = await screenshotWeb(urlSS, klikTeks);
             return message.reply({
                 content: '📸 ' + (hasil.judul ? '**' + hasil.judul + '**\n' : '') + hasil.urlAkhir + (hasil.klikBerhasil ? '\n🖱️ Sudah kuklik: "' + hasil.klikBerhasil + '"' : ''),
-                files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.png' })]
+                files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.jpg' })]
             });
         } catch (e) {
             return message.reply('Gagal: ' + e.message);
@@ -1093,6 +1137,28 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         try {
             const kueri = (rute.params.kueri || actualMessage.replace(/\b(coba|kasih|aku|tolong|dong|ya|nih|lengkap|beri|berikan|tampilkan|carikan|cariin|browsing|googling|search|cari)\b/gi, '').replace(/\b(di|ke|pakai|lewat)\s+(google|internet|web)\b/gi, '').replace(/\s+/g, ' ').trim());
             const jelajah = await jelajahWeb(kueri || actualMessage);
+            // Pertanyaan pembuat aplikasi: kalau hasil teratas repo GitHub
+            // pemilik/<nama aplikasi>, jawab langsung dari sumber itu.
+            // AI terbukti ketuker konteks (pembuat Soniv dijawab untuk
+            // Aeri, 1 Jan 2027) walau sumbernya sudah benar.
+            const cocokPembuat = kueri.match(/^(\S+) app developer creator github$/i);
+            if (cocokPembuat) {
+                const namaApp = cocokPembuat[1].toLowerCase();
+                const repo = jelajah.sumber.find(x => {
+                    const m = String(x.link).match(/^https:\/\/github\.com\/([^/]+)\/([^/?#]+)/i);
+                    return m && m[2].toLowerCase() === namaApp;
+                });
+                if (repo) {
+                    const pemilik = repo.link.match(/^https:\/\/github\.com\/([^/]+)\//i)[1];
+                    console.log('🌐 Browsing:', kueri, '- pembuat dari repo:', pemilik);
+                    return message.reply(`Pembuat **${cocokPembuat[1]}** adalah **${pemilik}**, dari repo resminya: ${repo.link} [1]`);
+                }
+                // Sudah dicari tapi tidak ketemu repo resminya (aplikasi
+                // kecil/belum terindeks, mis. Soniv): jujur tidak ketemu,
+                // jangan biarkan AI mengarang dari sumber tak relevan.
+                console.log('🌐 Browsing:', kueri, '- repo resmi tidak ketemu');
+                return message.reply(`Sudah kucari, tapi pembuat **${cocokPembuat[1]}** nggak ketemu di hasil pencarian — kemungkinan aplikasinya masih kecil/belum terindeks. Kasih link resmi/GitHub-nya, nanti kubaca langsung. 🔍`);
+            }
             if (jelajah.sumber.length) hasilCari = formatSumber(jelajah);
             console.log('🌐 Browsing:', kueri, 'via', jelajah.mesin, '-', jelajah.sumber.length, 'sumber,', jelajah.sumber.filter(x => x.isi).length, 'terbaca');
         } catch (e) { console.log('Gagal cari web:', e.message); }
@@ -1117,7 +1183,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                 modelDipakai = hasilOtak.model;
             } catch (e) { console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message); }
         }
-        if (!response && modeSuruh) {
+        if (!response && modeSuruh && Date.now() >= (global.__flashKuotaSampai || 0)) {
             try {
                 response = await Promise.race([
                     ai.models.generateContent({ model: 'gemini-3.8-flash', contents: bagianAudio ? [{ text: promptFinal }, bagianAudio] : promptFinal, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } }),
@@ -1125,7 +1191,13 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                 ]);
                 modelDipakai = 'gemini-3.8-flash';
             } catch (e) {
-                console.log('Model Flash gagal/lambat, jatuh ke Flash-Lite:', e.message);
+                // Kuota Flash habis (429): jangan coba lagi tiap pesan
+                // (log lama penuh error kuota berulang), jeda 1 jam.
+                if (/429|RESOURCE_EXHAUSTED|quota/i.test(e.message || '')) {
+                    global.__flashKuotaSampai = Date.now() + 60 * 60 * 1000;
+                    console.log('Kuota Gemini Flash habis, diskip 1 jam, pakai Flash-Lite.');
+                } else console.log('Model Flash gagal/lambat, jatuh ke Flash-Lite:', e.message);
+                kesehatan.catatError('gemini-flash', e);
             }
         }
         if (!response) response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: bagianAudio ? [{ text: promptFinal }, bagianAudio] : promptFinal, config: { maxOutputTokens: modeSuruh ? 3000 : 700 } });
@@ -1145,6 +1217,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             } catch (e) { console.log('Cari atas permintaan AI gagal:', e.message); }
         }
         console.log(`🤖 AI menjawab pakai ${modelDipakai}${modeSuruh ? ' (mode suruh-suruh)' : ''} dalam ${((Date.now() - mulaiAI) / 1000).toFixed(1)} detik, prompt ${promptFinal.length} karakter`);
+        kesehatan.catatJawaban({ model: modelDipakai, ms: Date.now() - mulaiAI, promptChars: promptFinal.length });
         let ans = response.text || "Saya tidak dapat memproses permintaan tersebut.";
 
         let showIcon = false;
@@ -1261,8 +1334,8 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             const mintaWeb = /(pantau|monitor|screenshot|\bss\b|klik)/i.test(actualMessage || '');
             await runTrigger(/\[WATCH_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; const isi = await pantauWeb.tambah(m[1].trim(), message.channel.id, userId); await message.channel.send('👀 Mulai kupantau tiap 1 menit: ' + isi.url); });
             await runTrigger(/\[UNWATCH_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; pantauWeb.hapus(m[1].trim(), message.channel.id); });
-            await runTrigger(/\[SCREENSHOT_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; const hasil = await screenshotWeb(m[1].trim()); await message.channel.send({ content: '📸 ' + hasil.urlAkhir, files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.png' })] }); });
-            await runTrigger(/\[CLICK_WEB:(https?:\/\/[^|\]]+)\|([^\]]+)\]/g, async m => { if(!mintaWeb) return; const hasil = await screenshotWeb(m[1].trim(), m[2].trim()); await message.channel.send({ content: '📸 ' + hasil.urlAkhir + '\n🖱️ Sudah kuklik: "' + hasil.klikBerhasil + '"', files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.png' })] }); });
+            await runTrigger(/\[SCREENSHOT_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; const hasil = await screenshotWeb(m[1].trim()); await message.channel.send({ content: '📸 ' + hasil.urlAkhir, files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.jpg' })] }); });
+            await runTrigger(/\[CLICK_WEB:(https?:\/\/[^|\]]+)\|([^\]]+)\]/g, async m => { if(!mintaWeb) return; const hasil = await screenshotWeb(m[1].trim(), m[2].trim()); await message.channel.send({ content: '📸 ' + hasil.urlAkhir + '\n🖱️ Sudah kuklik: "' + hasil.klikBerhasil + '"', files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.jpg' })] }); });
 
             await runTrigger(/\[SHOW_MEMBERS:(.+?):(.*?)\]/g, async m => { 
                 const g = await getG(parseId(m[1])); 
@@ -1449,14 +1522,17 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         embedAI.setDescription(ans.slice(0, 4096));
         await message.reply({ embeds: [embedAI], files: lampiranFile });
     } catch (error) {
-        await message.reply({ content: `Terjadi kendala dalam memproses pemikiran saya.` });
+        console.log('AI gagal total:', error.message);
+        kesehatan.catatError('ai-total', error);
+        await message.reply({ content: `Terjadi kendala dalam memproses pemikiran saya.` }).catch(() => {});
     }
 }
-client.on('messageCreate', (message) => { tanganiPesan(message).catch(e => console.log('tanganiPesan gagal:', e.message)); });
+client.on('messageCreate', (message) => { tanganiPesan(message).catch(e => { console.log('tanganiPesan gagal:', e.message); kesehatan.catatError('tanganiPesan', e); }); });
 buatPanelWeb({ client, tanganiPesan, ChannelType, Collection });
 
 client.once('clientReady', async () => {
     console.log(`Bot AI Murni berhasil login sebagai ${client.user.tag}`);
+    kesehatan.tandaiMulai();
     await client.voicePersist.pulihkan();
     pantauWeb.mulai();
     pengingat.mulai(client);

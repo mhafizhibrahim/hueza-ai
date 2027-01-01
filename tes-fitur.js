@@ -354,6 +354,8 @@ const videoLirik = require('./video.js');
         const sedikitBaru = simpan.perluRingkas('g:1:2', lama, [...lama.map(b => b.id), '2008', '2009']);
         const banyakBaru = simpan.perluRingkas('g:1:2', lama,
             [...lama.map(b => b.id), ...Array.from({ length: 12 }, (_, i) => String(2008 + i))]);
+        // Tulis konteks di-debounce 2 dtk (optimisasi): tunggu lalu bersihkan.
+        await new Promise(r => setTimeout(r, 2300));
         fs.unlinkSync(file);
         return awal === true && tersimpan && !/budi/i.test(tersimpan.ringkasan)
             && sedikitBaru === false && banyakBaru === true;
@@ -504,6 +506,41 @@ const videoLirik = require('./video.js');
         const bufFoto = await videoLirik.buatVideo(['halo dunia'], 'karaoke', { fotoBuffer: foto, durasiBaris: 2, duet: ['Rani', 'Budi'] });
         return buf.length > 20000 && buf.subarray(4, 8).toString() === 'ftyp'
             && bufFoto.length > 20000 && bufFoto.subarray(4, 8).toString() === 'ftyp';
+    });
+
+    await tes('Optimisasi: pemutus sirkuit NVIDIA adaptif + status', async () => {
+        nvidia.resetPutus();
+        const fetchTimeout = async () => { const e = new Error('timeout'); e.name = 'TimeoutError'; throw e; };
+        let gagal = false;
+        try { await nvidia.tanyaNvidia('halo', 10, { key: 'kunci-tes-panjang', fetchImpl: fetchTimeout, timeoutMs: 100 }); }
+        catch (_) { gagal = true; }
+        const st = nvidia.statusNvidia();
+        let dilewati = false;
+        try { await nvidia.tanyaNvidia('halo', 10, { key: 'kunci-tes-panjang', fetchImpl: fetchTimeout }); }
+        catch (e) { dilewati = /dilewati sementara/.test(e.message); }
+        nvidia.resetPutus();
+        return gagal && dilewati && st.gagalBeruntun === 1 && st.sisaPutusMs > 0 && st.sisaPutusMs <= 45000;
+    });
+    await tes('Optimisasi: kesehatan catat model/latensi, error disaring', async () => {
+        const kesehatan = require('./kesehatan.js');
+        kesehatan.catatJawaban({ model: 'tes-model', ms: 900, promptChars: 5000 });
+        kesehatan.catatError('tes', new Error('gagal https://contoh.com/rahasia12345678901234567890 token abcdefghijklmnopqrstuvwxyz'));
+        const st = kesehatan.status();
+        return st.modelTerakhir === 'tes-model' && st.latensiMedianMs !== null
+            && !st.errorTerakhir.pesan.includes('contoh.com')
+            && !st.errorTerakhir.pesan.includes('abcdefghijklmnopqrstuvwxyz');
+    });
+    await tes('Optimisasi: konteks dedupe baris identik beruntun', async () => {
+        const buat = (id, isi) => ({ id, author: { id: 'u1', username: 'sari', bot: false }, content: isi, embeds: [], attachments: new Map(), mentions: { users: new Map() } });
+        const t = konteks.susunTranskrip([buat('1', 'halo'), buat('2', 'halo'), buat('3', 'halo'), buat('4', 'beda')], { botId: '999' });
+        return t.terbaru.length === 2;
+    });
+    await tes('Optimisasi: screenshot web JPEG valid + cepat', async () => {
+        const { screenshotWeb } = require('./browser-web.js');
+        const mulai = Date.now();
+        const r = await screenshotWeb('https://example.com');
+        const jpeg = r.buffer[0] === 0xff && r.buffer[1] === 0xd8;
+        return jpeg && r.buffer.length > 5000 && (Date.now() - mulai) < 15000 && /Example/.test(r.judul);
     });
     console.log(hasil.join('\n'));
 })();
