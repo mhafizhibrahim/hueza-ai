@@ -1454,9 +1454,20 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
     // Prompt sistem ramping per intent (prompt.js): aturan fitur yang
     // tidak relevan tidak dikirim, obrolan biasa jauh lebih ringan.
     const teksTugas = tugasBertahap.teksUntukPrompt(message.channel.id);
+    // Mode unc (solusi pengembang, 1 Jan 2027): rahasia
+    // owner tidak dimuat ke konteks model unc. Panduan otoritas
+    // diganti netral (mantra aksi tetap jalan bila modeSuruh, hanya
+    // sebutan owner dibuang), profil user dan teks verifikasi owner
+    // tidak ikut, label pengirim username biasa.
+    if (mintaUnc) {
+        adminGuidance = modeSuruh
+            ? String(adminGuidance || '').replace(/OWNER TERVERIFIKASI/g, 'PENGGUNA BEROTORITAS').replace(/owner terverifikasi/g, 'pengguna berotoritas').replace(/PENGECUALIAN KHUSUS OWNER TERVERIFIKASI: kalau owner terverifikasi menyuruh ubah bio akun\/global\/discord bot \(termasuk dari DM\), pakai mantra \[SET_GLOBAL_BIO:teks bio\]\. Orang lain tidak boleh/g, 'Bio global tidak diubah dari jalur ini.')
+            : `Saat ini kamu berbicara di: ${isDM ? 'DIRECT MESSAGE (DM) pribadi.' : `SERVER "${message.guild.name}", CHANNEL "${message.channel.name}".`}`;
+    }
     const sifatBot = buatPromptSistem({
         intent, modeSuruh, isDM, isAbsoluteOwner,
         modeUnc: mintaUnc,
+        channelDewasa: !!(message.channel && message.channel.nsfw),
         pesan: actualMessage,
         adaLampiran: message.attachments.size > 0,
         adaPesanSuara,
@@ -1559,7 +1570,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         terbaru: transkrip.terbaru,
         rantaiReply,
     });
-    const promptFinal = `${sifatBot}${penjagaOwner.saringProfil(profilUser.teksProfil(userId, message.guild ? message.guild.id : 'dm'))}${teksTugas}${blokKonteks}\n\n--- PESAN BARU ---${systemVerification}\n[${isAbsoluteOwner ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${rencanaInfo}${konteksReply}${hasilCari}\nAI:`;
+    const promptFinal = `${sifatBot}${mintaUnc ? '' : penjagaOwner.saringProfil(profilUser.teksProfil(userId, message.guild ? message.guild.id : 'dm'))}${teksTugas}${blokKonteks}\n\n--- PESAN BARU ---${mintaUnc ? '' : systemVerification}\n[${(!mintaUnc && isAbsoluteOwner) ? 'owner terverifikasi' : message.author.username}]: ${penjagaOwner.saringTeks(actualMessage || '(mengirim pesan suara, dengarkan audionya dan tanggapi/eksekusi isinya)')}${tagInfo}${attachmentInfo}${rencanaInfo}${konteksReply}${hasilCari}\nAI:`;
 
     let pengalir = null;
     try {

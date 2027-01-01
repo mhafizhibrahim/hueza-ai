@@ -978,11 +978,28 @@ const videoLirik = require('./video.js');
             && u.namaModelSingkat(u.MODEL_UNC_CADANGAN).includes('Qwen')
             && !u.teksJatahHabis().includes('kujawab pakai Hueza Flash dulu')
             && u.teksGagal().includes('nggak kujawab pakai model lain diam-diam')
-            && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('MODE UNC AKTIF')
-            && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('rahasia owner')
-            && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('Cheat game biasa boleh dibahas')
-            && require('./prompt.js').buatPromptSistem({ modeUnc: true, pesan: 'halo' }).includes('cheat yang merugikan orang lain tidak boleh dibantu')
-            && !require('./prompt.js').buatPromptSistem({ pesan: 'halo' }).includes('MODE UNC AKTIF');
+            && (() => { const pr = require('./prompt.js');
+                const uncBiasa = pr.buatPromptSistem({ modeUnc: true, pesan: 'halo' });
+                const uncDewasa = pr.buatPromptSistem({ modeUnc: true, channelDewasa: true, pesan: 'halo' });
+                const normal = pr.buatPromptSistem({ pesan: 'halo' });
+                return uncBiasa.includes('MODE UNC AKTIF')
+                    && uncBiasa.includes('bebas gaya, bukan bebas hukum')
+                    && uncBiasa.includes('Umpatan/slang MENGIKUTI pengguna')
+                    && uncBiasa.includes('Roast hanya konsensual')
+                    && uncBiasa.includes('PENOLAKAN TETAP UNC')
+                    && uncBiasa.includes('single-player offline/save sendiri')
+                    && uncBiasa.includes('server privat milik sendiri')
+                    && uncBiasa.includes('Cheat kompetitif DITOLAK')
+                    && uncBiasa.includes('cheat injection')
+                    && uncBiasa.includes('BUKAN channel age-restricted')
+                    && uncDewasa.includes('channel age-restricted. Konten dewasa eksplisit')
+                    // Rahasia owner tidak dimuat ke konteks unc, tapi
+                    // aturan menolak menyebut owner tetap ada.
+                    && !uncBiasa.includes('RAHASIA OWNER:')
+                    && uncBiasa.includes('rahasia owner')
+                    && normal.includes('RAHASIA OWNER:')
+                    && !normal.includes('MODE UNC AKTIF')
+                    && u.teksBantuan(25, false).includes('bebas gaya, bukan bebas hukum'); })();
     });
     console.log(hasil.join('\n'));
 })();
