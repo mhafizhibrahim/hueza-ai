@@ -37,6 +37,8 @@ function bacaKeyVleee(config, dir = __dirname) {
         const berkas = path.join(dir, 'vleee-key.txt');
         const mtimeMs = fs.statSync(berkas).mtimeMs;
         if (cacheKey.mtimeMs === mtimeMs) return cacheKey.nilai;
+        // Key diganti lewat panel: rem lama (mis. key mati) dibuang.
+        resetPutus();
         const dariFile = fs.readFileSync(berkas, 'utf8').trim();
         cacheKey = { mtimeMs, nilai: keyValid(dariFile) ? dariFile : null };
         return cacheKey.nilai;
@@ -160,6 +162,10 @@ async function tanyaVleee(prompt, maxTokens, opsi = {}) {
             throw new Error('vleee timeout ' + Math.round(timeoutMs / 1000) + ' detik');
         }
         if (e.status === 429) jedaBerikut();
+        // Key ditolak (401/403, terbukti 1 Jan 2027): jangan buang
+        // 1-3 detik di tiap fallback, lewati vleee 30 menit. Key baru
+        // dari panel mereset rem ini lewat mtime file.
+        if (e.status === 401 || e.status === 403) putusSampai = Date.now() + 30 * 60 * 1000;
         throw e;
     }
 }

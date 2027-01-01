@@ -917,7 +917,13 @@ const videoLirik = require('./video.js');
         try {
             await vleee.tanyaVleee('halo', 10, { key: 'vleee-rahasia12345', model: 'x', fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({}) }) });
         } catch (e) { pesan = e.message; }
-        return pesan.includes('401') && !pesan.includes('rahasia');
+        // Key mati tidak boleh dicoba lagi di fallback berikutnya.
+        let pesan2 = '';
+        try {
+            await vleee.tanyaVleee('halo', 10, { key: 'vleee-rahasia12345', model: 'x', fetchImpl: async () => { throw new Error('tidak boleh dipanggil'); } });
+        } catch (e) { pesan2 = e.message; }
+        vleee.resetPutus();
+        return pesan.includes('401') && !pesan.includes('rahasia') && pesan2.includes('dilewati sementara');
     });
     console.log(hasil.join('\n'));
 })();
