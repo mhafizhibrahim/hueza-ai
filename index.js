@@ -38,6 +38,8 @@ const { tanyaNvidia, adaKeyNvidia, bacaStreamSSE } = require('./nvidia.js');
 const mengalir = require('./mengalir.js');
 const { buatPromptSistem } = require('./prompt.js');
 const kesehatan = require('./kesehatan.js');
+const { buatFase1 } = require('./fase1.js');
+const fase1 = buatFase1({ dir: __dirname, profilFile: path.join(__dirname, '..', 'profil-user.json') });
 
 // Anti-crash (1 Jan 2027): error tak tertangkap dicatat ke log +
 // kesehatan, bukan mati diam-diam. unhandledRejection tidak mematikan
@@ -252,9 +254,16 @@ function bacaAntispam() {
 // diproses (Discord mematikannya setelah ~10 detik), dan selalu
 // berhenti saat handler selesai — termasuk semua jalur return.
 async function tanganiPesan(message) {
+    const mulaiMs = Date.now();
     try {
         return await tanganiPesanInti(message);
+    } catch (e) {
+        message.__gagal = true;
+        throw e;
     } finally {
+        // Fase 1: statistik agregat saja (nama fitur + latensi), isi
+        // pesan tidak disimpan. Pesan non-pemicu tidak dihitung.
+        if (message.__fitur) fase1.catat(message.__fitur, !message.__gagal, Date.now() - mulaiMs);
         if (message.__timerTyping) { clearInterval(message.__timerTyping); message.__timerTyping = null; }
     }
 }
@@ -326,6 +335,13 @@ async function tanganiPesanInti(message) {
     }
     const replyKeBot = !!(pesanDibalas && pesanDibalas.author.id === client.user.id);
     if (!isDM && !isAIPrefix && !adaPesanSuara && !replyKeBot) return;
+    // Fase 1 anti-dobol: pesan pemicu yang sudah ditangani sebelum
+    // restart/ganti mesin tidak dijawab lagi.
+    if (!message.__dariWeb && !fase1.klaimPesan(message.id)) {
+        console.log('Pesan dobel dilewati (sudah ditangani sebelum restart):', message.id);
+        return;
+    }
+    message.__fitur = adaPesanSuara ? 'PESAN_SUARA' : 'CHAT';
 
     const userId = message.author.id;
     const actualMessage = isAIPrefix ? message.content.substring(4).trim() : message.content.trim();
@@ -433,6 +449,7 @@ async function tanganiPesanInti(message) {
             return k.text;
         });
     const intent = rute.intent;
+    message.__fitur = intent || 'CHAT';
     console.log('🧭 Rute:', intent, '(' + rute.sumber + ')', JSON.stringify(rute.params), '-', actualMessage.slice(0, 80));
 
     // HuezaAI dev (31 Des 2026): countdown fleksibel, video MP4 lokal.
@@ -659,6 +676,20 @@ async function tanganiPesanInti(message) {
     const isAbsoluteOwner = penjagaOwner.adalahOwner(userId); 
     const isAdmin = !isDM && message.member && message.member.permissions.has(PermissionsBitField.Flags.Administrator);
     const hasGodAccess = isAbsoluteOwner || isAdmin;
+
+    // Fase 1: statistik agregat khusus owner terverifikasi.
+    if (/^(statistik|stats|statistik bot)$/i.test(actualMessage.trim())) {
+        message.__fitur = 'STATISTIK';
+        if (!isAbsoluteOwner) return message.reply('Perintah itu khusus owner terverifikasi.');
+        return message.reply(fase1.ringkasan().slice(0, 1900));
+    }
+    // Fase 1 batas jujur voice: audio voice tidak bisa jalan dari host
+    // ini (UDP terblokir, teruji 30 Des 2026). Tolak terang-terangan
+    // untuk putar musik/TTS/adzan di VC; TTS file di channel teks tetap bisa.
+    if (/(putar|mainkan|nyanyikan|nyanyi|ngomong|bicara|tts|adzan|musik|lagu)/i.test(actualMessage) && /(\bvc\b|voice|channel suara|di suara)/i.test(actualMessage) && !/cari lagu/i.test(actualMessage)) {
+        message.__fitur = 'VOICE_AUDIO_DITOLAK';
+        return message.reply('🔇 Maaf, audio di voice channel belum bisa jalan dari host tempatku tinggal sekarang (jalur suaranya terblokir), jadi aku nggak mau pura-pura bisa. Aku tetap bisa ikut nongkrong di VC, dan suara/TTS sebagai file di channel teks tetap bisa: `-ai ngomong: halo`.');
+    }
 
     // Kerahasiaan owner: pertanyaan pencipta/owner bot selalu dialihkan,
     // siapa pun yang bertanya, termasuk owner terverifikasi sendiri.
@@ -1051,13 +1082,16 @@ async function tanganiPesanInti(message) {
             const urlMentah = cmdSS ? cmdSS[1] : cmdKlik[2];
             const urlSS = /^https?:\/\//i.test(urlMentah) ? urlMentah : 'https://' + urlMentah;
             const klikTeks = cmdSS ? cmdSS[2] : cmdKlik[1];
+            message.__fitur = cmdKlik ? 'KLIK_WEB' : 'SCREENSHOT';
             const hasil = await screenshotWeb(urlSS, klikTeks);
             return message.reply({
                 content: '📸 ' + (hasil.judul ? '**' + hasil.judul + '**\n' : '') + hasil.urlAkhir + (hasil.klikBerhasil ? '\n🖱️ Sudah kuklik: "' + hasil.klikBerhasil + '"' : ''),
                 files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.jpg' })]
             });
         } catch (e) {
-            return message.reply('Gagal: ' + e.message);
+            message.__gagal = true;
+            console.log('Perintah web gagal:', e.message);
+            return message.reply('📸 Gagal mengambil tampilan web itu (' + String(e.message).slice(0, 160) + '). Aku tidak mengulang otomatis biar tidak spam; cek URL-nya lalu coba lagi sekali, atau webnya mungkin memblokir bot/login.');
         }
     }
 
@@ -1445,7 +1479,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             });
             await runTrigger(/\[DM:(.+?):(.*?)\]/g, async m => { const u = await client.users.fetch(parseId(m[1])); if(u) await u.send(m[2].trim()); });
 
-            await runTrigger(/\[JOIN_VC:(.+?)\]/g, async m => { const c = await getC(parseId(m[1])); if(c&&c.isVoiceBased()) client.voicePersist.catat(c.guild.id, c.id, joinVoiceChannel({ channelId: c.id, guildId: c.guild.id, adapterCreator: c.guild.voiceAdapterCreator, selfDeaf: false })); });
+            await runTrigger(/\[JOIN_VC:(.+?)\]/g, async m => { const c = await getC(parseId(m[1])); if(c&&c.isVoiceBased()) { client.voicePersist.catat(c.guild.id, c.id, joinVoiceChannel({ channelId: c.id, guildId: c.guild.id, adapterCreator: c.guild.voiceAdapterCreator, selfDeaf: false })); await message.channel.send('🔊 Aku masuk VC buat nongkrong ya. Catatan jujur: audio voice (musik/TTS/adzan) belum bisa jalan dari hostku sekarang, jadi jangan heran kalau aku diam di sana.').catch(() => {}); } });
             await runTrigger(/\[LEAVE_VC:(.+?)\]/g, async m => { client.voicePersist.lupa(parseId(m[1])); try { const con = getVoiceConnection(parseId(m[1])); if(con) con.destroy(); } catch(e){} });
 
             // HuezaAI dev (31 Des 2026): mantra pantau web/screenshot/klik, hanya
@@ -1453,8 +1487,9 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             const mintaWeb = /(pantau|monitor|screenshot|\bss\b|klik)/i.test(actualMessage || '');
             await runTrigger(/\[WATCH_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; const isi = await pantauWeb.tambah(m[1].trim(), message.channel.id, userId); await message.channel.send('👀 Mulai kupantau tiap 1 menit: ' + isi.url); });
             await runTrigger(/\[UNWATCH_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; pantauWeb.hapus(m[1].trim(), message.channel.id); });
-            await runTrigger(/\[SCREENSHOT_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; const hasil = await screenshotWeb(m[1].trim()); await message.channel.send({ content: '📸 ' + hasil.urlAkhir, files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.jpg' })] }); });
-            await runTrigger(/\[CLICK_WEB:(https?:\/\/[^|\]]+)\|([^\]]+)\]/g, async m => { if(!mintaWeb) return; const hasil = await screenshotWeb(m[1].trim(), m[2].trim()); await message.channel.send({ content: '📸 ' + hasil.urlAkhir + '\n🖱️ Sudah kuklik: "' + hasil.klikBerhasil + '"', files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.jpg' })] }); });
+            const ssMantra = async (url, klik) => { try { const hasil = await screenshotWeb(url, klik); await message.channel.send({ content: '📸 ' + hasil.urlAkhir + (hasil.klikBerhasil ? '\n🖱️ Sudah kuklik: "' + hasil.klikBerhasil + '"' : ''), files: [new AttachmentBuilder(hasil.buffer, { name: 'screenshot-web.jpg' })] }); } catch (e) { message.__gagal = true; console.log('Screenshot mantra gagal:', e.message); await message.channel.send('📸 Screenshot gagal (' + String(e.message).slice(0, 160) + '). Tidak kuulang otomatis; cek URL-nya lalu coba lagi sekali ya.').catch(() => {}); } };
+            await runTrigger(/\[SCREENSHOT_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; message.__fitur = 'SCREENSHOT'; await ssMantra(m[1].trim()); });
+            await runTrigger(/\[CLICK_WEB:(https?:\/\/[^|\]]+)\|([^\]]+)\]/g, async m => { if(!mintaWeb) return; message.__fitur = 'KLIK_WEB'; await ssMantra(m[1].trim(), m[2].trim()); });
 
             await runTrigger(/\[SHOW_MEMBERS:(.+?):(.*?)\]/g, async m => { 
                 const g = await getG(parseId(m[1])); 
@@ -1681,6 +1716,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             await message.reply({ embeds: [embedAI], files: lampiranFile });
         }
     } catch (error) {
+        message.__gagal = true;
         console.log('AI gagal total:', error.message);
         kesehatan.catatError('ai-total', error);
         if (pengalir) pengalir.berhenti();
@@ -1700,6 +1736,7 @@ client.once('clientReady', async () => {
     kesehatan.tandaiMulai();
     await client.voicePersist.pulihkan();
     pantauWeb.mulai();
+    fase1.mulaiBackup();
     pengingat.mulai(client);
     rencanaModul.mulaiPengingatRencana(client);
     client.guilds.cache.forEach(guild => guild.members.fetch().catch(console.error));
