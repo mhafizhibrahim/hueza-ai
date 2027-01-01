@@ -421,12 +421,12 @@ async function tanganiPesanInti(message) {
     if (message.guild && message.content.length < 60 && (ruteCepat(message.content.replace(/^-ai\s+/i, ''), {}) || {}).intent === 'LEVEL') {
         const saya = komunitas.xpPengguna(message.guild.id, message.author.id);
         const level = Math.floor(Math.sqrt(saya.xp / 100));
-        const embed = new EmbedBuilder().setTitle('⭐ Level Kamu').setDescription(`<@${message.author.id}> — **Level ${level}** (${saya.xp} XP)`).setThumbnail(message.author.displayAvatarURL()).setColor(0xfee75c).setTimestamp();
+        const embed = new EmbedBuilder().setTitle('⭐ Level Kamu di ' + message.guild.name).setDescription(`<@${message.author.id}> — **Level ${level}** (${saya.xp} XP) di server ini`).setThumbnail(message.author.displayAvatarURL()).setColor(0xfee75c).setTimestamp();
         return message.reply({ embeds: [embed] });
     }
     if (message.guild && message.content.length < 60 && (ruteCepat(message.content.replace(/^-ai\s+/i, ''), {}) || {}).intent === 'LEADERBOARD') {
         const papan = komunitas.leaderboard(message.guild.id);
-        if (!papan) return message.reply('Belum ada data XP. Ngobrol dulu yuk!'); const embed = new EmbedBuilder().setTitle('🏆 Leaderboard Member Aktif').setDescription(papan).setColor(0xfee75c).setFooter({ text: 'XP didapat dari aktif ngobrol di server' }).setTimestamp(); return message.reply({ embeds: [embed] });
+        if (!papan) return message.reply('Belum ada data XP. Ngobrol dulu yuk!'); const embed = new EmbedBuilder().setTitle('🏆 Leaderboard Member Aktif').setDescription(papan).setColor(0xfee75c).setFooter({ text: 'XP khusus server ini, tidak nyampur server lain' }).setTimestamp(); return message.reply({ embeds: [embed] });
     }
     if (message.content.length < 40 && (message.content.startsWith('-ai') || message.reference) && (ruteCepat(message.content.replace(/^-ai\s+/i, ''), {}) || {}).intent === 'KUIS') {
         try {
@@ -773,21 +773,22 @@ async function tanganiPesanInti(message) {
 
     // HuezaAI dev (31 Des 2026): Gemini mengenali maksud pesan bebas,
     // biar fitur jalan tanpa kata kunci persis.
+    if (!message.guild && ['LEVEL', 'LEADERBOARD'].includes(intent)) {
+        return message.reply('⭐ Level dan leaderboard itu per server, tidak nyampur antar server. Cek di servernya ya, mis. `-ai levelku` atau `-ai leaderboard` di sana.');
+    }
     if (message.guild && ['LEVEL', 'LEADERBOARD', 'KUIS', 'KLASEMEN_BOLA', 'KLASEMEN_F1', 'KURS', 'JADWAL_BOLA'].includes(intent)) {
         try {
             const maksud = intent;
             if (maksud.includes('LEVEL')) {
-                const fs = require('fs');
-                let data = {}; try { data = JSON.parse(fs.readFileSync(__dirname + '/xp.json', 'utf8')); } catch (_) {}
-                const saya = data[message.guild.id + ':' + userId] || { xp: 0 };
-                const level = Math.floor(Math.sqrt(saya.xp / 100));
-                const embed = new EmbedBuilder().setTitle('⭐ Level Kamu').setDescription(`<@${userId}> — **Level ${level}** (${saya.xp} XP)`).setThumbnail(message.author.displayAvatarURL()).setColor(0xfee75c).setTimestamp();
+                const saya = komunitas.xpPengguna(message.guild.id, userId);
+                const level = komunitas.levelDariXP(saya.xp);
+                const embed = new EmbedBuilder().setTitle('⭐ Level Kamu di ' + message.guild.name).setDescription(`<@${userId}> — **Level ${level}** (${saya.xp} XP) di server ini`).setThumbnail(message.author.displayAvatarURL()).setColor(0xfee75c).setTimestamp();
                 return message.reply({ embeds: [embed] });
             }
             if (maksud.includes('LEADERBOARD')) {
                 const papan = komunitas.leaderboard(message.guild.id);
                 if (!papan) return message.reply('Belum ada data XP. Ngobrol dulu yuk!');
-                const embed = new EmbedBuilder().setTitle('🏆 Leaderboard Member Aktif').setDescription(papan).setColor(0xfee75c).setFooter({ text: 'XP didapat dari aktif ngobrol di server' }).setTimestamp();
+                const embed = new EmbedBuilder().setTitle('🏆 Leaderboard Member Aktif').setDescription(papan).setColor(0xfee75c).setFooter({ text: 'XP khusus server ini, tidak nyampur server lain' }).setTimestamp();
                 return message.reply({ embeds: [embed] });
             }
             if (maksud.includes('KUIS')) {
@@ -1036,7 +1037,7 @@ async function tanganiPesanInti(message) {
                     { name: 'Join Server Ini', value: member ? tgl(member.joinedAt) : '-', inline: true },
                     { name: 'Nickname di Server', value: member && member.nickname ? member.nickname : '-', inline: true },
                     { name: 'Role', value: member ? (member.roles.cache.filter(r => r.name !== '@everyone').map(r => r.name).join(', ') || '(tidak ada)') : '-' },
-                    { name: 'Level & XP', value: (() => { try { const d = JSON.parse(require('fs').readFileSync(__dirname + '/xp.json', 'utf8')); const saya = d[message.guild.id + ':' + targetUser.id] || { xp: 0 }; return `Level ${Math.floor(Math.sqrt(saya.xp / 100))} (${saya.xp} XP)`; } catch (_) { return '-'; } })(), inline: true }
+                    { name: 'Level & XP (server ini)', value: message.guild ? (() => { const saya = komunitas.xpPengguna(message.guild.id, targetUser.id); return `Level ${komunitas.levelDariXP(saya.xp)} (${saya.xp} XP)`; })() : 'Level itu per server, cek di servernya ya', inline: true }
                 )
                 .setTimestamp();
             if (full.bannerURL && full.bannerURL()) embed.setImage(full.bannerURL({ size: 512 }));
@@ -1486,9 +1487,13 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         // server) dan pesan suara perilakunya tidak diubah sama sekali.
         pengalir = (!modeSuruh && !bagianAudio) ? buatPengalir(message) : null;
         const onParsial = pengalir ? (teks) => pengalir.terima(teks) : null;
-        // Hueza Ultra hanya untuk obrolan/jawaban AI, bukan perintah
-        // aksi server (mantra) dan bukan pesan suara. Owner tanpa batas.
-        let pakaiFlagship = mintaFlagship && !modeSuruh && !bagianAudio;
+        // Hueza Ultra juga untuk perintah aksi/setup (1 Jan 2027):
+        // dulu flagship dimatikan di modeSuruh dan, saat intent setup
+        // lanjutan salah rute ke NGOBROL, fallback Flash menjawab
+        // rencana tanpa mantra. Sekarang prompt yang sama (termasuk
+        // mantra setup) dipakai Ultra maupun fallback-nya. Bukan
+        // pesan suara. Owner tanpa batas.
+        let pakaiFlagship = mintaFlagship && !bagianAudio;
         let catatanFlagship = '';
         if (pakaiFlagship && !isAbsoluteOwner && jatahFlagship.sisa(userId) <= 0) {
             pakaiFlagship = false;
@@ -1509,7 +1514,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             const mulaiUltra = Date.now();
             if (pakaiFlagship) ultraBerjalan++;
             try {
-                const hasilOtak = await tanyaOtakTeks(promptFinal, pakaiFlagship ? 2000 : (modeSuruh ? 3000 : 1000), modeSuruh, onParsial, pakaiFlagship);
+                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : (pakaiFlagship ? 2000 : 1000), modeSuruh, onParsial, pakaiFlagship);
                 if (pakaiFlagship) jatahFlagship.catatStatistik({ sukses: !!hasilOtak.flagship, ms: Date.now() - mulaiUltra });
                 response = { text: hasilOtak.text };
                 modelDipakai = hasilOtak.model;
@@ -1524,6 +1529,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                 }
             } catch (e) {
                 console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message);
+                if (pakaiFlagship) message.__catatanFlagship = `${flagshipModul.NAMA_FLAGSHIP} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
                 if (pakaiFlagship) jatahFlagship.catatStatistik({ sukses: false, timeout: /timeout/i.test(e.message || ''), ms: Date.now() - mulaiUltra });
             } finally {
                 if (pakaiFlagship) ultraBerjalan = Math.max(0, ultraBerjalan - 1);
@@ -1557,7 +1563,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                     // Prompt jawab-dari-sumber dibuat ringkas, tidak
                     // mengulang seluruh prompt sistem + konteks.
                     const prompt2 = 'Kamu HuezaAI. Jawab pertanyaan pengguna HANYA dari sumber browsing ini, bahasa Indonesia santai dan singkat, sebutkan nomor sumber [1] dan linknya. Kalau sumber tidak membuktikan, katakan tidak tahu. JANGAN keluarkan mantra CARI lagi.\n\nPertanyaan: ' + actualMessage + formatSumber(jelajah);
-                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, message.__flagshipTerjawab ? 2000 : (modeSuruh ? 3000 : 1000), modeSuruh, onParsial, !!message.__flagshipTerjawab); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
+                    try { const hasilCari2 = await tanyaOtakTeks(prompt2, modeSuruh ? 3000 : (message.__flagshipTerjawab ? 2000 : 1000), modeSuruh, onParsial, !!message.__flagshipTerjawab); response = { text: hasilCari2.text }; modelDipakai = hasilCari2.model + '+cari'; }
                     catch (_) { response = await ai.models.generateContent({ model: 'gemini-3.5-flash-lite', contents: prompt2, config: { maxOutputTokens: modeSuruh ? 3000 : 1000 } }); }
                 }
             } catch (e) { console.log('Cari atas permintaan AI gagal:', e.message); }
@@ -1565,6 +1571,43 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         console.log(`🤖 AI menjawab pakai ${modelDipakai}${modeSuruh ? ' (mode suruh-suruh)' : ''} dalam ${((Date.now() - mulaiAI) / 1000).toFixed(1)} detik, prompt ${promptFinal.length} karakter`);
         kesehatan.catatJawaban({ model: modelDipakai, ms: Date.now() - mulaiAI, promptChars: promptFinal.length });
         let ans = response.text || "Saya tidak dapat memproses permintaan tersebut.";
+        // Jaga eksekusi setup (1 Jan 2027): intent SETUP dari pengguna
+        // berotoritas WAJIB berakhir mantra yang dieksekusi sistem.
+        // Model yang cuma memberi rencana/copy-paste diulang sekali
+        // dengan koreksi tegas; tetap tanpa mantra = jujur belum jalan.
+        if (intent === 'SETUP' && hasGodAccess && !bagianAudio
+            && !/\[(SETUP_SERVER|SESUAIKAN_SERVER)\]/.test(ans)) {
+            console.log('Setup tanpa mantra, mengulang sekali dengan koreksi eksekusi.');
+            try {
+                const koreksi = promptFinal + '\n\n[SISTEM]: Jawabanmu barusan TIDAK mengeksekusi apa pun. Pengguna menyuruh setup/terapkan SEKARANG dan kamu bisa mengeksekusi sendiri lewat mantra. Balas ulang: penjelasan singkat maksimal 3 kalimat lalu mantra JSON lengkap [SESUAIKAN_SERVER]...[/SESUAIKAN_SERVER] untuk server yang sudah ada (atau [SETUP_SERVER] hanya bila diminta dari nol/hapus semua), sesuai tema/gambaran di latar obrolan. DILARANG rencana copy-paste, DILARANG mengaku tidak bisa eksekusi.\nAI:';
+                const ulang = await tanyaOtakTeks(koreksi, 3000, true, null, false);
+                if (ulang && /\[(SETUP_SERVER|SESUAIKAN_SERVER)\]/.test(ulang.text || '')) ans = ulang.text;
+                else ans += '\n\n⚠️ Setupnya belum tereksekusi, mantranya tidak keluar. Coba suruh lagi: `-ai setup server ini tema ...`.';
+            } catch (e) {
+                console.log('Ulang setup tanpa mantra gagal:', e.message);
+                ans += '\n\n⚠️ Setupnya belum tereksekusi. Coba suruh lagi: `-ai setup server ini tema ...`.';
+            }
+        }
+        // Patuh eksekusi umum (1 Jan 2027): perintah aksi dari yang
+        // berotoritas yang dijawab alasan/rencana tanpa mantra apa pun
+        // diulang sekali dengan koreksi; tetap gagal = jujur belum jalan.
+        if (intent === 'AKSI_SERVER' && hasGodAccess && !bagianAudio
+            && !/\[[A-Z][A-Z_]+[:\]]/.test(ans)
+            && /(tidak|nggak|gak) (bisa|dapat) (mengeksekusi|melakukan|menjalankan)|copy-?paste|jalankan (sendiri|perintah ini)|cukup (copy|salin)/i.test(ans)) {
+            console.log('Aksi tanpa mantra (alasan/rencana), mengulang sekali.');
+            try {
+                const koreksi = promptFinal + '\n\n[SISTEM]: Jawabanmu barusan tidak mengeksekusi apa pun. Pengguna berotoritas menyuruh eksekusi dan itu dalam kewenanganmu sebagai bot Discord. Balas ulang singkat lalu mantra eksekusi yang tepat dari daftar mantra di prompt ini. DILARANG rencana copy-paste dan DILARANG mengaku tidak bisa, kecuali batas keras hukum/Discord ToS/token/rahasia owner.\nAI:';
+                const ulang = await tanyaOtakTeks(koreksi, 3000, true, null, false);
+                if (ulang && /\[[A-Z][A-Z_]+[:\]]/.test(ulang.text || '')) ans = ulang.text;
+                else ans += '\n\n⚠️ Perintahnya belum tereksekusi. Coba sebutkan aksinya lebih spesifik.';
+            } catch (e) {
+                console.log('Ulang aksi tanpa mantra gagal:', e.message);
+                ans += '\n\n⚠️ Perintahnya belum tereksekusi. Coba sebutkan aksinya lebih spesifik.';
+            }
+        }
+        // Perintah copy-paste palsu tidak pernah jadi eksekusi: buang
+        // barisnya dari jawaban setup supaya tidak menyesatkan.
+        if (intent === 'SETUP') ans = ans.split('\n').filter(b => !/^\s*!(createcategory|createchannel|createrole|addperm|setrules|announce|antispam|joinrole)\b/i.test(b)).join('\n').trim();
         if (message.__catatanFlagship) ans = message.__catatanFlagship + '\n\n' + ans;
 
         let showIcon = false;

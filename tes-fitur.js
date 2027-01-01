@@ -426,7 +426,7 @@ const videoLirik = require('./video.js');
     });
     await tes('Prompt ramping: obrolan ringan, perilaku inti tetap', async () => {
         const p = buatPromptSistem({ intent: 'NGOBROL', pesan: 'hai', waktu: 'Kamis, 31 Desember 2026 18.45 WIB', adminGuidance: 'Pengguna terverifikasi punya otoritas, obrolan biasa.' });
-        return p.length < 3200 && p.includes('HuezaAI') && p.includes('Itu rahasia, hehe.')
+        return p.length < 4900 && p.includes('HuezaAI') && p.includes('PATUH EKSEKUSI') && p.includes('Itu rahasia, hehe.')
             && p.includes('[CARI:') && p.includes('[LAGU:') && p.includes('LATAR') === false
             && !p.includes('[SETUP_SERVER]') && !p.includes('[VIDEO]') && !p.includes('MANTRA EKSEKUSI');
     });
@@ -769,6 +769,64 @@ const videoLirik = require('./video.js');
         const hasil = await bacaLampiran({ nama: 'contoh.pdf', contentType: 'application/pdf', size: buf.length, url: 'x' },
             async () => ({ ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) }));
         return hasil.ok && hasil.isi.includes('Halo HuezaAI');
+    });
+    await tes('Setup lanjutan: terapin/eksekusi sesudah gambaran wajib SETUP', async () => {
+        const ks = '[owner terverifikasi]: perbagus server tema komunitas streamer + gaming\n[AI (kamu)]: gambaran kategori channel role streamer gaming';
+        return router.ruteCepat('perbagus server tema komunitas streamer + gaming', {}).intent === 'SETUP'
+            && router.ruteCepat('buat full fiturnya sekarang', { konteksSingkat: ks }).intent === 'SETUP'
+            && router.ruteCepat('oke terapin ke server ini', { konteksSingkat: ks }).intent === 'SETUP'
+            && router.ruteCepat('setup in sekarang', {}).intent === 'SETUP'
+            && router.ruteCepat('gas setup', {}).intent === 'SETUP'
+            && router.ruteCepat('eksekusi sekarang', { konteksSingkat: ks }).intent === 'SETUP'
+            && router.ruteCepat('jangan setup server ini', {}).intent === 'NGOBROL'
+            && router.ruteCepat('kasih gambaran setup server tema gaming dulu', {}).intent !== 'SETUP'
+            && (router.ruteCepat('eksekusi sekarang', { konteksSingkat: '[sari]: besok bakar-bakar jam 7' }) || {}).intent !== 'SETUP'
+            && router.deteksiEksekusiSetup('oke terapin ke server ini', { konteksSingkat: ks });
+    });
+    await tes('Prompt setup: mantra wajib, anti copy-paste, flagship tidak menghilangkan', async () => {
+        const p = buatPromptSistem({ intent: 'SETUP', modeSuruh: true, pesan: 'oke terapin ke server ini', adminGuidance: 'mantra' });
+        const fs2 = require('fs');
+        const idx = fs2.readFileSync(require('path').join(__dirname, 'index.js'), 'utf8');
+        return p.includes('[SESUAIKAN_SERVER]') && p.includes('DILARANG memberi perintah copy-paste')
+            && p.includes('terapin ke server ini')
+            && idx.includes('let pakaiFlagship = mintaFlagship && !bagianAudio;')
+            && idx.includes('Setup tanpa mantra, mengulang sekali');
+    });
+    await tes('Leveling per server: XP/leaderboard tidak nyampur, legacy aman', async () => {
+        const fs2 = require('fs'); const os = require('os'); const path2 = require('path');
+        const file = path2.join(os.tmpdir(), 'xp-tes-' + Date.now() + '.json');
+        // Data lama: entri per server + entri legacy tanpa guild.
+        fs2.writeFileSync(file, JSON.stringify({
+            '111:900': { xp: 500, nama: 'sama' },
+            '222:900': { xp: 50, nama: 'sama' },
+            '900': { xp: 99999, nama: 'legacy' },
+        }));
+        try {
+            const k = require('./komunitas.js').buatKomunitas({ file });
+            if (k.xpPengguna('111', '900').xp !== 500) return false;
+            if (k.xpPengguna('222', '900').xp !== 50) return false;
+            if (k.xpPengguna(null, '900').xp !== 0) return false;
+            const papan111 = k.leaderboard('111');
+            const papan222 = k.leaderboard('222');
+            if (!papan111.includes('500 XP') || papan111.includes('99999')) return false;
+            if (!papan222.includes('50 XP') || papan222.includes('500 XP')) return false;
+            k.tambahXP('222', '900', 'sama');
+            if (k.xpPengguna('111', '900').xp !== 500) return false;
+            if (k.xpPengguna('222', '900').xp <= 50) return false;
+            // Legacy tidak dihapus, tidak ditebak masuk server mana pun.
+            return k.baca()['900'].xp === 99999 && k.leaderboard('333') === '';
+        } finally { try { fs2.unlinkSync(file); } catch (_) {} }
+    });
+    await tes('Rencana vs eksekusi: gambaran=plan, disuruh eksekusi=aksi', async () => {
+        const ksAksi = '[AI (kamu)]: rencana pengumuman di channel pengumuman server ini';
+        const fs2 = require('fs');
+        const idx = fs2.readFileSync(require('path').join(__dirname, 'index.js'), 'utf8');
+        const pr = buatPromptSistem({ intent: 'AKSI_SERVER', modeSuruh: true, pesan: 'eksekusi sekarang', adminGuidance: 'mantra' });
+        return router.ruteCepat('kasih gambaran setup server tema gaming dulu', {}).intent === 'NGOBROL'
+            && router.ruteCepat('eksekusi sekarang', { konteksSingkat: ksAksi }).intent === 'AKSI_SERVER'
+            && router.ruteCepat('gas sekarang', { konteksSingkat: ksAksi }).intent === 'AKSI_SERVER'
+            && pr.includes('PATUH EKSEKUSI') && pr.includes('mode rencana vs perintah eksekusi')
+            && idx.includes('Aksi tanpa mantra (alasan/rencana), mengulang sekali');
     });
     await tes('Flagship: pemicu natural, obrolan soal flagship bukan pemicu', async () => {
         const f = require('./flagship.js');

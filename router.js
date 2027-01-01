@@ -49,7 +49,7 @@ function sinyalFitur(t) {
     cek('PURGE', /\b(purge|bersihkan|hapus)\b.*\b\d+\b|\b\d+\b.*\b(pesan|chat)(nya)?\b/i);
     cek('ANTI_SPAM', /anti.?spam/i);
     cek('STIKER', /\b(stiker|sticker)(nya)?\b/i);
-    cek('SETUP', /\b(setup|bangun|sesuaikan|rapikan|restyle)\b.*\bserver\b|\bserver\b.*\b(setup|sesuaikan)(nya)?\b/i);
+    cek('SETUP', /\b(setup|setupin|bangun|sesuaikan|rapikan|restyle|perbagus|perbaiki|rombak)\b.*\bserver\b|\bserver\b.*\b(setup|sesuaikan|tema)(nya)?\b|\b(terapin|terapkan|eksekusi)\b/i);
     cek('AKSI_SERVER', /\b(channel|kategori|role|kick|ban|timeout|mute|nickname|emoji|voice|vc|purge|slowmode|kunci|umumkan|pengumuman|broadcast)(nya)?\b/i);
     cek('GAMBAR', /\b(gambar|lukis|foto|logo|video|background)(nya)?\b/i);
     cek('VIDEO_LIRIK', /\bvideo lirik\b/i);
@@ -59,12 +59,53 @@ function sinyalFitur(t) {
     return s;
 }
 
+// Perintah setup + lanjutan eksekusi (1 Jan 2027). Regresi nyata:
+// "perbagus server tema komunitas streamer + gaming" -> gambaran,
+// lalu "buat full fiturnya sekarang" / "oke terapin ke server ini"
+// dirutekan NGOBROL (tanpa sinyal fitur), prompt tanpa mantra setup,
+// bot cuma memberi rencana copy-paste dan mengaku tidak bisa
+// eksekusi. Perintah lanjutan sesudah gambaran setup WAJIB SETUP
+// supaya mantra [SESUAIKAN_SERVER] benar-benar dieksekusi.
+function deteksiEksekusiSetup(teks, konteks = {}) {
+    const t = String(teks || '').trim();
+    if (!t || NEGASI.test(t)) return false;
+    // Minta gambaran/rencana dulu = memang belum eksekusi.
+    if (/\b(gambaran|contohnya|rencananya|usul|usulan|ide dulu|jangan eksekusi|belum eksekusi)\b/i.test(t)
+        && !/\b(sekarang|terapin|terapkan|eksekusi sekarang|gas)\b/i.test(t)) return false;
+    // Langsung: setup/perbagus server (tema apa pun).
+    if (/\b(setup|setupin|bangun|sesuaikan|rapikan|restyle|perbagus|perbaiki|rombak|upgrade)\b.*\bserver\b/i.test(t)
+        || /\bserver\b.*\b(setup|sesuaikan)(nya)?\b/i.test(t)) return true;
+    if (/^(setup|setupin)\s*(in\s*)?(sekarang|dong|aja|ya)?[.!]*$/i.test(t)) return true;
+    // Lanjutan eksekusi: frasa perintahnya pendek, maknanya dari
+    // konteks gambaran setup sebelumnya di channel yang sama.
+    const frasaEksekusi = /^(oke|ok|ya|yoi|siap)?\s*(gas|gass|lanjut|lanjutkan|langsung|terapin|terapkan|eksekusi|jalankan|setup|setupin|buat|bikin)\b/i.test(t)
+        && /\b(sekarang|dong|aja|ya|ke server|full|fiturnya|semuanya|itu|ini|setup)\b/i.test(t);
+    if (!frasaEksekusi) return false;
+    if (/\bsetup(in)?\b/i.test(t)) return true;
+    const ks = String(konteks.konteksSingkat || '');
+    return /(setup|sesuaikan|perbagus|rapikan|restyle)/i.test(ks)
+        || /gambaran[^\n]*(server|tema|streamer|gaming)/i.test(ks)
+        || /tema[^\n]*(streamer|gaming|komunitas)/i.test(ks);
+}
+
 // Jalur cepat: pola yang bentuknya perintah/pertanyaan eksplisit.
 // Mengembalikan { intent, params, sumber:'cepat' } atau null.
 function ruteCepat(teks, konteks = {}) {
     const t = String(teks || '').trim();
     if (!t) return { intent: 'NGOBROL', params: {}, sumber: 'cepat' };
     if (TENTANG_FITUR.test(t)) return { intent: 'NGOBROL', params: {}, sumber: 'cepat' };
+    if (deteksiEksekusiSetup(t, konteks)) return { intent: 'SETUP', params: {}, sumber: 'cepat' };
+    // Eksekusi umum (1 Jan 2027): "eksekusi sekarang/gas/terapin/
+    // jalankan" sesudah rencana aksi server = perintah eksekusi,
+    // bukan obrolan. Rencana boleh, disuruh eksekusi ya eksekusi.
+    if (!NEGASI.test(t)
+        && /^(oke|ok|ya|yoi|siap)?\s*(gas|gass|lanjut|lanjutkan|langsung|terapin|terapkan|eksekusi|jalankan|lakukan|buat|bikin)\b/i.test(t)
+        && /\b(sekarang|dong|aja|ya|itu|ini|semuanya)\b/i.test(t)
+        && /(channel|kategori|role|server|pengumuman|emoji|voice|pesan|permission|setup|gambaran|rencana)/i.test(String(konteks.konteksSingkat || '')))
+        return { intent: 'AKSI_SERVER', params: {}, sumber: 'cepat' };
+    // Minta gambaran/rencana setup dulu: jawab rencana, jangan eksekusi.
+    if (/\b(gambaran|contohnya|rencananya|usulan)\b/i.test(t) && /\b(setup|server)\b/i.test(t))
+        return { intent: 'NGOBROL', params: {}, sumber: 'cepat' };
     // Pesan lanjutan ("yang tadi gimana?", "terus?") maknanya ada di
     // konteks obrolan: jawab sebagai obrolan dengan konteks, jangan
     // ditembak fitur dari kata nyantol.
@@ -175,7 +216,7 @@ function ruteCepat(teks, konteks = {}) {
         return { intent: 'AKSI_SERVER', params: {}, sumber: 'cepat' };
 
     // Pembuat/pencipta aplikasi LAIN (bukan bot ini): wajib cari web,
-    // jangan nebak/jangan rahasia (perintah Hapis 1 Jan 2027).
+    // jangan nebak/jangan rahasia (perintah owner 1 Jan 2027).
     m = t.match(/\b(?:pembuat|pencipta|developer|pengembang)\s+(?:dari\s+)?([a-z0-9][a-z0-9 ._-]{0,40}?)(?:nya)?\s*(?:siapa|\?|$)/i)
         || t.match(/\bsiapa\s+(?:pembuat|pencipta|developer|pengembang)\s+(?:dari\s+)?([a-z0-9][a-z0-9 ._-]{0,40}?)(?:nya)?\s*(?:\?|$)/i);
     if (m && !/^(lu|lo|kamu|mu|huezaai|bot|server|guild)\b/i.test(m[1].trim()))
@@ -194,7 +235,7 @@ function ruteCepat(teks, konteks = {}) {
 // Prompt klasifikasi ringkas. Output JSON satu baris.
 function promptKlasifikasi(teks, konteks = {}) {
     return `Klasifikasikan maksud pesan Discord ke HuezaAI. Balas HANYA JSON satu baris: {"intent":"...","kueri":"","kota":"","liga":"","yakin":0.0}
-Intent: LAGU (minta dicarikan/ditampilkan lagu), CUACA (tanya cuaca/prakiraan kota), GEMPA (tanya info gempa), PERINGATAN (peringatan dini cuaca), COUNTDOWN (hitung mundur ke waktu/tanggal/tahun baru/puasa), PROFIL (minta kartu profil orang/pengirim), INFO_SERVER, LEVEL (tanya level/XP), LEADERBOARD, KUIS, KLASEMEN_BOLA, KLASEMEN_F1, KURS, JADWAL_BOLA, DAFTAR_ADMIN, DAFTAR_MEMBER, OWNER_SERVER (HANYA tanya eksplisit siapa owner server/guild ini; pertanyaan owner/pencipta BOT seperti 'gua owner lu kan' BUKAN ini, itu NGOBROL), NAMA_BOT, DAFTAR_SERVER, PERCANTIK (rename channel jadi gaya modern), PURGE (hapus N pesan), ANTI_SPAM, STIKER, SETUP (setup/sesuaikan struktur server), AKSI_SERVER (perintah manajemen server lain: buat/hapus/rename channel/role, kick/ban/timeout, kirim pesan, emoji, voice, profil bot, pengingat, file, video, suara, pantau web, screenshot), CARI_GAMBAR (minta dicarikan/ditampilkan gambar/foto yang sudah ada di internet, mis. "cari gambar kucing"; isi kueri dengan kata kunci gambarnya), GAMBAR (minta dibuatkan/digambarkan gambar/logo baru oleh AI), VIDEO_LIRIK (minta dibuatkan video lirik/teks bergaya karaoke/neon/minimalis/retro), BERITA (minta browsing/search internet, tanya berita/fakta/data terkini atau spesifik yang butuh sumber web; isi kueri dengan kata kunci pencariannya), NGOBROL (obrolan biasa, curhat, bercanda, pertanyaan umum, omongan lewat yang menyebut kata fitur tapi bukan perintah, negasi/batal).
+Intent: LAGU (minta dicarikan/ditampilkan lagu), CUACA (tanya cuaca/prakiraan kota), GEMPA (tanya info gempa), PERINGATAN (peringatan dini cuaca), COUNTDOWN (hitung mundur ke waktu/tanggal/tahun baru/puasa), PROFIL (minta kartu profil orang/pengirim), INFO_SERVER, LEVEL (tanya level/XP), LEADERBOARD, KUIS, KLASEMEN_BOLA, KLASEMEN_F1, KURS, JADWAL_BOLA, DAFTAR_ADMIN, DAFTAR_MEMBER, OWNER_SERVER (HANYA tanya eksplisit siapa owner server/guild ini; pertanyaan owner/pencipta BOT seperti 'gua owner lu kan' BUKAN ini, itu NGOBROL), NAMA_BOT, DAFTAR_SERVER, PERCANTIK (rename channel jadi gaya modern), PURGE (hapus N pesan), ANTI_SPAM, STIKER, SETUP (setup/sesuaikan/perbagus struktur server, termasuk lanjutan eksekusi sesudah gambaran setup seperti 'terapin ke server ini', 'buat full fiturnya sekarang', 'eksekusi sekarang' bila konteksnya setup server), AKSI_SERVER (perintah manajemen server lain: buat/hapus/rename channel/role, kick/ban/timeout, kirim pesan, emoji, voice, profil bot, pengingat, file, video, suara, pantau web, screenshot), CARI_GAMBAR (minta dicarikan/ditampilkan gambar/foto yang sudah ada di internet, mis. "cari gambar kucing"; isi kueri dengan kata kunci gambarnya), GAMBAR (minta dibuatkan/digambarkan gambar/logo baru oleh AI), VIDEO_LIRIK (minta dibuatkan video lirik/teks bergaya karaoke/neon/minimalis/retro), BERITA (minta browsing/search internet, tanya berita/fakta/data terkini atau spesifik yang butuh sumber web; isi kueri dengan kata kunci pencariannya), NGOBROL (obrolan biasa, curhat, bercanda, pertanyaan umum, omongan lewat yang menyebut kata fitur tapi bukan perintah, negasi/batal).
 Aturan: menyebut kata fitur saja BUKAN perintah ("lagu ini enak", "cuaca kemarin jelek", "dollar naik terus" = NGOBROL). "jangan/batal ..." = NGOBROL kecuali jelas perintah lain. Isi kueri untuk LAGU (judul+artis), CARI_GAMBAR (kata kunci gambar), dan BERITA (kata kunci browsing), kota untuk CUACA/GEMPA, liga untuk KLASEMEN_BOLA (inggris/spanyol/italia/jerman/prancis/indonesia).${konteks.adaLampiran ? ' Pesan ini ada lampiran gambar/file.' : ''}${konteks.adaMention ? ' Pesan ini me-mention orang.' : ''}${konteks.konteksSingkat ? `
 KONTEKS OBROLAN SEBELUMNYA di channel ini (pakai untuk merujuk "yang tadi/itu/dia/-nya" dan mengisi parameter kota/liga/lagu yang disebut sebelumnya; pesan lanjutan yang cuma menanggapi obrolan = NGOBROL):
 ${konteks.konteksSingkat}` : ''}
@@ -262,4 +303,4 @@ async function tentukanRute(teks, konteks, tanyaAI) {
     return { intent: 'NGOBROL', params: {}, sumber: 'cadangan' };
 }
 
-module.exports = { INTENT, sinyalFitur, ruteCepat, promptKlasifikasi, parseKlasifikasi, tentukanRute };
+module.exports = { INTENT, sinyalFitur, ruteCepat, promptKlasifikasi, parseKlasifikasi, tentukanRute, deteksiEksekusiSetup };
