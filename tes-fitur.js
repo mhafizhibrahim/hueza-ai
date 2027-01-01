@@ -676,5 +676,81 @@ const videoLirik = require('./video.js');
         const utuh = await bacaStreamSSE(res, t => parsial.push(t));
         return utuh === 'Halo dunia' && parsial.join('|') === 'Halo |Halo dunia';
     });
+    await tes('Rencana: besok ujian jam 7 terparse WIB', async () => {
+        const r = require('./rencana.js');
+        const kini = Date.UTC(2027, 0, 1, 7, 0); // 1 Jan 2027 14.00 WIB
+        const p = r.parseRencana('besok jam 7 aku ujian matematika', kini);
+        return p && p.adaJam && p.waktuMs === Date.UTC(2027, 0, 2, 0, 0);
+    });
+    await tes('Rencana: minggu depan presentasi hari senin + tanggal eksplisit', async () => {
+        const r = require('./rencana.js');
+        const kini = Date.UTC(2027, 0, 1, 7, 0); // Jumat 1 Jan 2027 WIB
+        const p = r.parseRencana('senin depan aku presentasi', kini);
+        const p2 = r.parseRencana('tanggal 17 agustus 2027 aku lomba', kini);
+        return p && new Date(p.waktuMs + 7 * 3600000).getUTCDay() === 1
+            && p2 && p2.waktuMs === Date.UTC(2027, 7, 17, 0, 0);
+    });
+    await tes('Rencana: ambigu/masa lalu/pertanyaan tidak disimpan', async () => {
+        const r = require('./rencana.js');
+        const kini = Date.UTC(2027, 0, 1, 7, 0);
+        return ['minggu depan aku sibuk', 'kemarin aku ujian', 'besok ujian apa?', 'nanti aku belajar', 'ingatkan aku besok ujian']
+            .every(t => r.parseRencana(t, kini) === null);
+    });
+    await tes('Rencana: simpan per scope, daftar, hapus, dedup', async () => {
+        const r = require('./rencana.js'); const fs = require('fs'); const os = require('os'); const path = require('path');
+        const file = path.join(os.tmpdir(), 'rencana-tes-' + Date.now() + '.json');
+        try {
+            const a = r.tambahRencana({ userId: 'u1', scope: 'g1', channelId: 'c1', waktuMs: Date.now() + 86400000, teks: 'ujian', adaJam: true }, file);
+            const dup = r.tambahRencana({ userId: 'u1', scope: 'g1', channelId: 'c1', waktuMs: a.waktuMs, teks: 'ujian', adaJam: true }, file);
+            r.tambahRencana({ userId: 'u1', scope: 'g2', channelId: 'c2', waktuMs: Date.now() + 86400000, teks: 'rapat', adaJam: false }, file);
+            const daftarG1 = r.daftarRencana('u1', 'g1', file);
+            const terhapus = r.hapusRencana('u1', 'g1', 1, file);
+            return a && dup === null && daftarG1.length === 1 && terhapus.teks === 'ujian'
+                && r.daftarRencana('u1', 'g1', file).length === 0
+                && r.daftarRencana('u1', 'g2', file).length === 1
+                && r.daftarRencana('u2', 'g2', file).length === 0;
+        } finally { try { fs.unlinkSync(file); } catch (_) {} }
+    });
+    await tes('Rencana: jatuh tempo idempotent (restart tidak dobel)', async () => {
+        const r = require('./rencana.js'); const fs = require('fs'); const os = require('os'); const path = require('path');
+        const file = path.join(os.tmpdir(), 'rencana-tes2-' + Date.now() + '.json');
+        try {
+            const kini = Date.now();
+            r.tambahRencana({ userId: 'u1', scope: 'dm', channelId: 'c1', waktuMs: kini + 30 * 60000, teks: 'ujian sebentar lagi', adaJam: true }, file);
+            const pertama = r.ambilJatuhTempo(kini, file);
+            const kedua = r.ambilJatuhTempo(kini, file);
+            return pertama.length === 1 && kedua.length === 0;
+        } finally { try { fs.unlinkSync(file); } catch (_) {} }
+    });
+    await tes('Baca file: teks contoh terbaca, binary & raksasa ditolak', async () => {
+        const { bacaLampiran } = require('./baca-file.js');
+        const fetchPalsu = (buf) => async () => ({ ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) });
+        const teks = await bacaLampiran({ nama: 'catatan.txt', contentType: 'text/plain', size: 20, url: 'x' }, fetchPalsu(Buffer.from('halo dunia isi file')));
+        const binary = await bacaLampiran({ nama: 'aneh.txt', contentType: 'text/plain', size: 4, url: 'x' }, fetchPalsu(Buffer.from([0, 1, 2, 3])));
+        const raksasa = await bacaLampiran({ nama: 'besar.pdf', contentType: 'application/pdf', size: 99 * 1048576, url: 'x' }, fetchPalsu(Buffer.from('%PDF-')));
+        const bukanPdf = await bacaLampiran({ nama: 'palsu.pdf', contentType: 'application/pdf', size: 10, url: 'x' }, fetchPalsu(Buffer.from('bukan pdf!')));
+        return teks.ok && teks.isi.includes('halo dunia') && !binary.ok && !raksasa.ok && !bukanPdf.ok;
+    });
+    await tes('Baca file: PDF contoh terekstrak teksnya', async () => {
+        const { bacaLampiran } = require('./baca-file.js');
+        // PDF 1 halaman minimal berisi teks "Halo HuezaAI".
+        const stream = 'BT /F1 24 Tf 72 720 Td (Halo HuezaAI) Tj ET';
+        const objs = [
+            '<< /Type /Catalog /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+            `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        ];
+        let pdf = '%PDF-1.4\n'; const offset = [];
+        objs.forEach((o, i) => { offset.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+        const xref = pdf.length;
+        pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offset.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')
+            + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+        const buf = Buffer.from(pdf, 'latin1');
+        const hasil = await bacaLampiran({ nama: 'contoh.pdf', contentType: 'application/pdf', size: buf.length, url: 'x' },
+            async () => ({ ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) }));
+        return hasil.ok && hasil.isi.includes('Halo HuezaAI');
+    });
     console.log(hasil.join('\n'));
 })();

@@ -10,6 +10,7 @@ const sharp = require('sharp');
 const tugasBertahap = require('./tugas.js');
 const pengingat = require('./pengingat.js');
 const rencanaModul = require('./rencana.js');
+const { bacaLampiran } = require('./baca-file.js');
 const { buatSuara } = require('./suara.js');
 const { setupServer, sesuaikanServer } = require('./setup-server.js');
 const { cariWeb } = require('./cari-web.js');
@@ -1070,19 +1071,15 @@ async function tanganiPesanInti(message) {
     if (message.attachments.size > 0) {
         attachmentUrl = message.attachments.first().url;
         attachmentInfo = `\n[SISTEM]: Pengguna melampirkan file/gambar. URL file: ${attachmentUrl}. Gunakan URL ini di dalam mantra jika meminta ubah foto profil/emoji.`;
-        // HuezaAI dev (31 Des 2026): AI bisa membaca isi file teks yang dilampirkan.
+        // HuezaAI dev (31 Des 2026, PDF 1 Jan 2027): AI bisa membaca isi
+        // file teks + PDF yang dilampirkan, jawab berdasarkan isinya.
         for (const att of message.attachments.values()) {
             const namaFile = att.name || '';
-            const tipeTeks = /\.(txt|md|json|js|ts|py|java|c|cpp|cs|html|css|csv|log|yml|yaml|toml|ini|xml|sh|bat|rs|go|php|sql)$/i.test(namaFile) || (att.contentType || '').startsWith('text/');
-            if (tipeTeks && att.size <= 512 * 1024) {
-                try {
-                    const resFile = await fetch(att.url);
-                    if (resFile.ok) {
-                        let isiFile = await resFile.text();
-                        if (isiFile.length > 8000) isiFile = isiFile.slice(0, 8000) + '\n...[file dipotong, terlalu panjang]';
-                        attachmentInfo += `\n[SISTEM]: Isi file "${namaFile}" yang dilampirkan pengguna:\n---MULAI FILE---\n${isiFile}\n---AKHIR FILE---`;
-                    }
-                } catch (e) { console.log('Gagal membaca lampiran file:', e.message); }
+            const hasil = await bacaLampiran({ nama: namaFile, contentType: att.contentType, size: att.size, url: att.url });
+            if (hasil.ok) {
+                attachmentInfo += `\n[SISTEM]: Isi file "${namaFile}"${hasil.catatan} yang dilampirkan pengguna. Jawab/rangkum berdasarkan isi ini, jangan mengarang di luar isi file:\n---MULAI FILE---\n${hasil.isi}\n---AKHIR FILE---`;
+            } else if (/\.(pdf|txt|md|csv|json|docx?|xlsx?|pptx?)$/i.test(namaFile)) {
+                attachmentInfo += `\n[SISTEM]: File lampiran tidak bisa dibaca: ${hasil.alasan}. Sampaikan jujur ke pengguna, jangan mengarang isinya.`;
             }
         }
     }
