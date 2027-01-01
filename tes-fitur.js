@@ -536,12 +536,35 @@ const videoLirik = require('./video.js');
         const t = konteks.susunTranskrip([buat('1', 'halo'), buat('2', 'halo'), buat('3', 'halo'), buat('4', 'beda')], { botId: '999' });
         return t.terbaru.length === 2;
     });
-    await tes('Optimisasi: screenshot web JPEG valid + cepat', async () => {
+    await tes('Screenshot API: JPEG retina valid via Microlink', async () => {
         const { screenshotWeb } = require('./browser-web.js');
         const mulai = Date.now();
         const r = await screenshotWeb('https://example.com');
         const jpeg = r.buffer[0] === 0xff && r.buffer[1] === 0xd8;
-        return jpeg && r.buffer.length > 5000 && (Date.now() - mulai) < 15000 && /Example/.test(r.judul);
+        return jpeg && r.buffer.length > 10000 && (Date.now() - mulai) < 30000
+            && r.urlAkhir.startsWith('https://example.com') && (r.via === 'api' || r.via === 'lokal');
+    });
+    await tes('Screenshot API: URL builder satu domain + parameter kualitas', async () => {
+        const { bangunUrlApi, gambarValid, DOMAIN_API } = require('./browser-web.js');
+        const u = new URL(bangunUrlApi('https://youtube.com/results?search_query=a b'));
+        return u.hostname === DOMAIN_API && DOMAIN_API === 'api.microlink.io'
+            && u.searchParams.get('screenshot') === 'true'
+            && u.searchParams.get('embed') === 'screenshot.url'
+            && u.searchParams.get('viewport.width') === '1440'
+            && u.searchParams.get('screenshot.quality') === '90'
+            && gambarValid(Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(20000)]))
+            && !gambarValid(Buffer.from('{"status":"fail"}'))
+            && !gambarValid(Buffer.alloc(100));
+    });
+    await tes('Screenshot API: gagal API ditangani (bukan gambar/HTTP error)', async () => {
+        const { screenshotViaApi, screenshotWeb } = require('./browser-web.js');
+        const fetchBukanGambar = async () => new Response('{"status":"fail"}', { status: 200 });
+        const fetchError = async () => new Response('nope', { status: 500 });
+        let gagal1 = false, gagal2 = false, gagal3 = false;
+        try { await screenshotViaApi('https://example.com', { fetchImpl: fetchBukanGambar, key: null }); } catch (_) { gagal1 = true; }
+        try { await screenshotViaApi('https://example.com', { fetchImpl: fetchError, key: null }); } catch (_) { gagal2 = true; }
+        try { await screenshotWeb('https://example.com', null, { fetchImpl: fetchError, key: null, tanpaFallback: true }); } catch (_) { gagal3 = true; }
+        return gagal1 && gagal2 && gagal3;
     });
     await tes('Optimisasi aman: cache search normalisasi + TTL berita/umum', async () => {
         const j = require('./jelajah-web.js');
@@ -601,6 +624,57 @@ const videoLirik = require('./video.js');
             && !teksDm.includes('server Null') && !teksDm.includes('kopi');
         profil.hapusProfil(uid);
         return ok && !profil.teksProfil(uid, 'guild-A');
+    });
+    await tes('Mengalir: mantra tidak bocor di teks parsial', async () => {
+        const m = require('./mengalir.js');
+        const a = m.saringParsial('Siap, kubuatkan channelnya. [CREATE_CHANNEL:123:umum:]');
+        const b = m.saringParsial('Oke bentar ya [CREA');
+        const c = m.saringParsial('Sumbernya [1] dan [link](https://example.com) aman');
+        const d = m.saringParsial('<think>penalaran rahasia</think>Jawaban bersih');
+        const e = m.saringParsial('Awal jawaban <think>belum tertutup');
+        const f = m.saringParsial('[CARI:berita hari ini]');
+        return a === 'Siap, kubuatkan channelnya. ' && b === 'Oke bentar ya '
+            && c.includes('[1]') && c.includes('[link]') && d === 'Jawaban bersih'
+            && e === 'Awal jawaban ' && f === '';
+    });
+    await tes('Mengalir: potong di batas kata/kalimat, langkah tumbuh', async () => {
+        const m = require('./mengalir.js');
+        const kalimat = 'Ini kalimat pertama yang cukup panjang untuk dites. ';
+        const teks = kalimat.repeat(12).trim(); // ~620 char
+        const langkah = m.rencanaLangkah(teks);
+        const potong = m.potongDiBatas(teks, 100);
+        return langkah.length >= 1 && langkah.length <= 2
+            && langkah.every((l, i) => l.length < teks.length && teks.startsWith(l.slice(0, 40))
+                && (i === 0 || l.length > langkah[i - 1].length))
+            && potong.length <= 100 && !/\s$/.test(potong)
+            && m.rencanaLangkah('pendek saja').length === 0;
+    });
+    await tes('Mengalir: kelayakan progresif (pendek/lampiran = sekali kirim)', async () => {
+        const m = require('./mengalir.js');
+        const panjang = 'x'.repeat(500);
+        return !m.layakProgresif('halo') && m.layakProgresif(panjang)
+            && !m.layakProgresif(panjang, { adaLampiran: true })
+            && !m.layakProgresif(panjang, { adaGambarEmbed: true })
+            && !m.layakProgresif('x'.repeat(5000));
+    });
+    await tes('Mengalir: pagar kode ditutup + kursor di tampilan parsial', async () => {
+        const m = require('./mengalir.js');
+        return m.tampilanParsial('```js\nconsole.log(1)') === '```js\nconsole.log(1)\n``` ▍'
+            && m.tampilanParsial('halo') === 'halo ▍';
+    });
+    await tes('Mengalir: parser SSE mengumpulkan delta kumulatif', async () => {
+        const { bacaStreamSSE } = require('./nvidia.js');
+        const baris = [
+            'data: {"choices":[{"delta":{"content":"Halo "}}]}',
+            'data: rusak-bukan-json',
+            'data: {"choices":[{"delta":{"content":"dunia"}}]}',
+            'data: [DONE]',
+            '',
+        ].join('\n');
+        const res = new Response(baris, { headers: { 'content-type': 'text/event-stream' } });
+        const parsial = [];
+        const utuh = await bacaStreamSSE(res, t => parsial.push(t));
+        return utuh === 'Halo dunia' && parsial.join('|') === 'Halo |Halo dunia';
     });
     console.log(hasil.join('\n'));
 })();
