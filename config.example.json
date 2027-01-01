@@ -3,6 +3,8 @@
   "geminiKey": "YOUR_GEMINI_API_KEY",
   "groqKey": "YOUR_GROQ_API_KEY_OPTIONAL",
   "nvidiaKey": "YOUR_NVIDIA_API_KEY_OPTIONAL",
+  "vleeeKey": "YOUR_VLEEE_API_KEY_OPTIONAL",
+  "vleeeModel": "",
   "ownerId": "YOUR_DISCORD_USER_ID",
   "ownerAliases": [
     "YOUR_NAME_ALIASES_TO_REDACT"

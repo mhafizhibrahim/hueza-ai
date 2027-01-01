@@ -35,6 +35,7 @@ const konteksModul = require('./konteks.js');
 const penyimpanKonteks = konteksModul.buatPenyimpanKonteks({ file: path.join(__dirname, 'konteks.json'), penjaga: penjagaOwner });
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, deteksiPermintaanCuaca, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 const { tanyaNvidia, adaKeyNvidia, bacaStreamSSE } = require('./nvidia.js');
+const { tanyaVleee, adaKeyVleee } = require('./vleee.js');
 const mengalir = require('./mengalir.js');
 const { buatPromptSistem } = require('./prompt.js');
 const kesehatan = require('./kesehatan.js');
@@ -180,9 +181,9 @@ async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000, onParsial = null)
     return utuh;
 }
 
-// HuezaAI dev (31 Des 2026): rantai otak teks NVIDIA (utama, bila key sudah
-// diisi lewat panel) -> Groq -> (pemanggil jatuh ke Gemini). Tanpa key
-// NVIDIA, perilaku persis seperti sebelumnya.
+// HuezaAI dev (31 Des 2026, vleee 1 Jan 2027): rantai otak teks NVIDIA
+// (utama) -> Groq -> vleee -> (pemanggil jatuh ke Gemini). Tanpa key
+// provider mana pun, perilaku persis seperti sebelumnya.
 async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null, flagship = false) {
     // Hueza Ultra (1 Jan 2027): model NVIDIA sama, thinking dinyalakan,
     // batas tunggu longgar karena memang mikir lebih dalam. Gagal =
@@ -201,8 +202,16 @@ async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null, fla
             return await tanyaNvidia(prompt, maxTokens, { config, timeoutMs: modeSuruh ? 15000 : 5000, onParsial });
         } catch (e) { console.log('NVIDIA gagal, jatuh ke Groq:', e.message); kesehatan.catatError('nvidia', e); }
     }
-    const teks = await tanyaGroq(prompt, maxTokens, modeSuruh ? 15000 : 10000, onParsial);
-    return { text: teks, model: 'groq-gpt-oss-120b' };
+    try {
+        const teks = await tanyaGroq(prompt, maxTokens, modeSuruh ? 15000 : 10000, onParsial);
+        return { text: teks, model: 'groq-gpt-oss-120b' };
+    } catch (e) {
+        // vleee (1 Jan 2027): sesudah Groq, sebelum Gemini. Belum terukur,
+        // jadi hanya jalur cadangan; tanpa key perilaku lama persis.
+        if (!adaKeyVleee(config)) throw e;
+        console.log('Groq gagal, jatuh ke vleee:', e.message); kesehatan.catatError('groq', e);
+        return await tanyaVleee(prompt, maxTokens, { config, timeoutMs: modeSuruh ? 15000 : 10000, onParsial });
+    }
 }
 
 // Jawaban mengalir (1 Jan 2027): tampilkan teks yang tumbuh di embed

@@ -10,6 +10,7 @@ const { buatPenjagaOwner } = require('./kerahasiaan.js');
 const konteks = require('./konteks.js');
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 const nvidia = require('./nvidia.js');
+const vleee = require('./vleee.js');
 const { cariGambar, deteksiCariGambar, kueriDewasa, saringHasil, buatEmbedGaleri } = require('./cari-gambar.js');
 const { buatPromptSistem } = require('./prompt.js');
 const videoLirik = require('./video.js');
@@ -893,6 +894,30 @@ const videoLirik = require('./video.js');
                 && f.BATAS_GLOBAL === 200
                 && st.panggilan === 2 && st.sukses === 1 && st.gagal === 1 && st.timeout === 1 && st.totalMs === 48000;
         } finally { try { fs.unlinkSync(file); } catch (_) {} }
+    });
+    await tes('vleee: tanpa key menolak cepat, katalog + chat palsu jalan', async () => {
+        let pesan = '';
+        try { await vleee.tanyaVleee('halo', 10, { key: '' }); } catch (e) { pesan = e.message; }
+        const panggilan = [];
+        const fetchPalsu = async (url, opt) => {
+            panggilan.push({ url, auth: !!(opt.headers && opt.headers.Authorization) });
+            if (url === vleee.ENDPOINT_MODELS) return { ok: true, json: async () => ({ data: [{ id: 'model-acak' }, { id: 'deepseek-chat' }] }) };
+            return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ choices: [{ message: { content: 'halo juga' }, finish_reason: 'stop' }] }) };
+        };
+        vleee.resetPutus();
+        const r = await vleee.tanyaVleee('halo', 50, { key: 'vleee-contohkey123', fetchImpl: fetchPalsu });
+        return pesan.includes('belum diisi') && r.text === 'halo juga' && r.model === 'vleee-deepseek-chat'
+            && panggilan.length === 2 && panggilan.every((x) => x.auth)
+            && vleee.pilihModel(['a', 'b'], { vleeeModel: 'b' }) === 'b'
+            && vleee.BASE === 'https://my.vleee.net/v1';
+    });
+    await tes('vleee: HTTP 401 rapi tanpa bocor key', async () => {
+        vleee.resetPutus();
+        let pesan = '';
+        try {
+            await vleee.tanyaVleee('halo', 10, { key: 'vleee-rahasia12345', model: 'x', fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({}) }) });
+        } catch (e) { pesan = e.message; }
+        return pesan.includes('401') && !pesan.includes('rahasia');
     });
     console.log(hasil.join('\n'));
 })();
