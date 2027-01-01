@@ -10,7 +10,7 @@ const { buatPenjagaOwner } = require('./kerahasiaan.js');
 const konteks = require('./konteks.js');
 const { deteksiPermintaanGempa, daftarGempa, cocokLokasi, jarakKeKota, deteksiPermintaanCuaca, ambilCuacaBmkg, ambilCuacaLengkap, buatEmbedCuacaLengkap, deteksiPeringatanDini, ambilPeringatanDini, emojiCuaca, buatEmbedGempa, buatEmbedPeringatan } = require('./bmkg.js');
 const nvidia = require('./nvidia.js');
-const vleee = require('./vleee.js');
+const inferway = require('./inferway.js');
 const { cariGambar, deteksiCariGambar, kueriDewasa, saringHasil, buatEmbedGaleri } = require('./cari-gambar.js');
 const { buatPromptSistem } = require('./prompt.js');
 const videoLirik = require('./video.js');
@@ -895,34 +895,34 @@ const videoLirik = require('./video.js');
                 && st.panggilan === 2 && st.sukses === 1 && st.gagal === 1 && st.timeout === 1 && st.totalMs === 48000;
         } finally { try { fs.unlinkSync(file); } catch (_) {} }
     });
-    await tes('vleee: tanpa key menolak cepat, katalog + chat palsu jalan', async () => {
+    await tes('inferway: tanpa key menolak cepat, katalog + chat palsu jalan', async () => {
         let pesan = '';
-        try { await vleee.tanyaVleee('halo', 10, { key: '' }); } catch (e) { pesan = e.message; }
+        try { await inferway.tanyaInferway('halo', 10, { key: '' }); } catch (e) { pesan = e.message; }
         const panggilan = [];
         const fetchPalsu = async (url, opt) => {
             panggilan.push({ url, auth: !!(opt.headers && opt.headers.Authorization) });
-            if (url === vleee.ENDPOINT_MODELS) return { ok: true, json: async () => ({ data: [{ id: 'model-acak' }, { id: 'deepseek-chat' }] }) };
+            if (url === inferway.ENDPOINT_MODELS) return { ok: true, json: async () => ({ data: [{ id: 'model-acak' }, { id: 'deepseek-chat' }, { id: 'z-ai/glm-5.3' }, { id: 'contoh-uncensored' }] }) };
             return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ choices: [{ message: { content: 'halo juga' }, finish_reason: 'stop' }] }) };
         };
-        vleee.resetPutus();
-        const r = await vleee.tanyaVleee('halo', 50, { key: 'vleee-contohkey123', fetchImpl: fetchPalsu });
-        return pesan.includes('belum diisi') && r.text === 'halo juga' && r.model === 'vleee-deepseek-chat'
+        inferway.resetPutus();
+        const r = await inferway.tanyaInferway('halo', 50, { key: 'inferway-contohkey123', fetchImpl: fetchPalsu });
+        return pesan.includes('belum diisi') && r.text === 'halo juga' && r.model === 'inferway-contoh-uncensored'
             && panggilan.length === 2 && panggilan.every((x) => x.auth)
-            && vleee.pilihModel(['a', 'b'], { vleeeModel: 'b' }) === 'b'
-            && vleee.BASE === 'https://my.vleee.net/v1';
+            && inferway.pilihModel(['a', 'b'], { inferwayModel: 'b' }) === 'b'
+            && inferway.BASE === 'https://api.inferway.ai/v1';
     });
-    await tes('vleee: HTTP 401 rapi tanpa bocor key', async () => {
-        vleee.resetPutus();
+    await tes('inferway: HTTP 401 rapi tanpa bocor key', async () => {
+        inferway.resetPutus();
         let pesan = '';
         try {
-            await vleee.tanyaVleee('halo', 10, { key: 'vleee-rahasia12345', model: 'x', fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({}) }) });
+            await inferway.tanyaInferway('halo', 10, { key: 'inferway-rahasia12345', model: 'x', fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({}) }) });
         } catch (e) { pesan = e.message; }
         // Key mati tidak boleh dicoba lagi di fallback berikutnya.
         let pesan2 = '';
         try {
-            await vleee.tanyaVleee('halo', 10, { key: 'vleee-rahasia12345', model: 'x', fetchImpl: async () => { throw new Error('tidak boleh dipanggil'); } });
+            await inferway.tanyaInferway('halo', 10, { key: 'inferway-rahasia12345', model: 'x', fetchImpl: async () => { throw new Error('tidak boleh dipanggil'); } });
         } catch (e) { pesan2 = e.message; }
-        vleee.resetPutus();
+        inferway.resetPutus();
         return pesan.includes('401') && !pesan.includes('rahasia') && pesan2.includes('dilewati sementara');
     });
     console.log(hasil.join('\n'));

@@ -19,7 +19,7 @@ Bot Discord AI berbahasa Indonesia (prefix `-ai`) dengan manajemen server, penca
    | `token` | Token bot Discord kamu (Discord Developer Portal → aplikasi kamu → Bot → Reset Token). |
    | `geminiKey` | API key Google Gemini kamu. |
    | `nvidiaKey` | Opsional. API key NVIDIA (build.nvidia.com) untuk otak utama; kosongkan atau biarkan placeholder kalau tidak pakai. Alternatifnya, taruh key di file `nvidia-key.txt`. Tanpa key ini bot memakai Groq/Gemini. |
-   | `vleeeKey` | Opsional. API key vleee (https://my.vleee.net/v1, OpenAI-compatible) untuk otak cadangan sesudah Groq; kosongkan atau biarkan placeholder kalau tidak pakai. Alternatifnya, taruh key di file `vleee-key.txt`. `vleeeModel` opsional untuk memaksa model tertentu; kosong = dipilih otomatis dari katalog `/models`. |
+   | `inferwayKey` | Opsional. API key inferway (https://api.inferway.ai/v1, OpenAI-compatible) untuk otak cadangan sesudah Groq; kosongkan atau biarkan placeholder kalau tidak pakai. Alternatifnya, taruh key di file `inferway-key.txt`. `inferwayModel` opsional untuk memaksa model tertentu; kosong = dipilih otomatis dari katalog `/models` (preferensi model uncensored bila tersedia). |
   | `groqKey` | Opsional. API key Groq untuk otak cadangan; kosongkan atau biarkan placeholder kalau tidak pakai. Alternatifnya, taruh key di file `groq-key.txt`. |
    | `ownerId` | User ID Discord pemilik bot (kamu). Aktifkan Developer Mode di Discord, klik kanan profilmu, lalu Copy User ID. Hanya ID ini yang diakui sebagai owner. |
 
