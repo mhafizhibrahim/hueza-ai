@@ -502,7 +502,7 @@ async function tanganiPesanInti(message) {
     message.__fitur = adaPesanSuara ? 'PESAN_SUARA' : 'CHAT';
 
     const userId = message.author.id;
-    let actualMessage = isAIPrefix ? message.content.substring(4).trim() : message.content.trim();
+    let actualMessage = (isAIPrefix ? message.content.substring(4).trim() : message.content.trim()).replace(/^<@!?\d+>\s*/, '');
     if (!actualMessage && !adaPesanSuara) return;
 
     // Mode unc nempel (1 Jan 2027): sekali dinyalakan user di
@@ -1454,7 +1454,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
     // Prompt sistem ramping per intent (prompt.js): aturan fitur yang
     // tidak relevan tidak dikirim, obrolan biasa jauh lebih ringan.
     const teksTugas = tugasBertahap.teksUntukPrompt(message.channel.id);
-    // Mode unc (solusi pengembang, 1 Jan 2027): rahasia
+    // Mode unc (solusi Pengembang + Pengembang lain, 1 Jan 2027): rahasia
     // owner tidak dimuat ke konteks model unc. Panduan otoritas
     // diganti netral (mantra aksi tetap jalan bila modeSuruh, hanya
     // sebutan owner dibuang), profil user dan teks verifikasi owner

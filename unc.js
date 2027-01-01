@@ -35,10 +35,15 @@ const POLA_NYALA = [
     new RegExp('^(?:mode\\s+)?(?:unc|uncensored)\\s+' + KATA_NYALA + '\\b\\s*(?:[:,\\-]\\s*|\\s+)?([\\s\\S]*)$', 'i'),
     new RegExp('^' + KATA_NYALA + '\\s+(?:mode\\s+)?(?:unc|uncensored)\\b\\s*(?:[:,\\-]\\s*|\\s+)?([\\s\\S]*)$', 'i'),
 ];
-// Pemicu mati: "mode unc matikan", "matikan mode uncensored", dst.
+// Pemicu mati: "mode unc matikan", "matikan mode uncensored",
+// "matikan fitur unc", "fitur unc matikan", "hueza unc mati", dst.
+// (1 Jan 2027: "matikan fitur unc" belum dikenali, jadi pesan itu
+// malah dijawab model unc yang bilang sudah mati.)
+const KATA_MATI = '(?:matikan|matiin|matikanlah|mati|off|nonaktifkan|nonaktif|disable)';
+const SEBUT_UNC = '(?:hueza\\s+)?(?:(?:mode|fitur)\\s+)?(?:unc|uncensored)';
 const POLA_MATI = [
-    /^(?:mode\s+)?(?:unc|uncensored)\s+(?:matikan|off)\b\s*(?:[:,\-]\s*|\s+)?([\s\S]*)$/i,
-    /^matikan\s+(?:mode\s+)?(?:unc|uncensored)\b\s*(?:[:,\-]\s*|\s+)?([\s\S]*)$/i,
+    new RegExp('^' + SEBUT_UNC + '\\s+' + KATA_MATI + '\\b\\s*(?:[:,\\-]\\s*|\\s+)?([\\s\\S]*)$', 'i'),
+    new RegExp('^' + KATA_MATI + '\\s+' + SEBUT_UNC + '\\b\\s*(?:[:,\\-]\\s*|\\s+)?([\\s\\S]*)$', 'i'),
 ];
 // Ganti ke mode biasa Hueza Flash: "mode flash ...", "flash: ...",
 // "pakai flash ...", "mode biasa ...", "balik ke flash ...".
@@ -69,6 +74,10 @@ function deteksiMatikanUnc(pesan) {
     if (!teks) return { mati: false, sisa: teks, hanyaPemicu: false };
     const sisa = cocokPola(POLA_MATI, teks);
     if (sisa === null) return { mati: false, sisa: teks, hanyaPemicu: false };
+    // "unc mati itu apa" = nanya, bukan perintah mematikan.
+    if (/^(itu|ini)\s+(apa|gimana|bagaimana)\b/i.test(sisa)) {
+        return { mati: false, sisa: teks, hanyaPemicu: false };
+    }
     return { mati: true, sisa, hanyaPemicu: !sisa };
 }
 

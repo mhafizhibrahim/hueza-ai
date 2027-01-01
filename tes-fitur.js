@@ -947,6 +947,10 @@ const videoLirik = require('./video.js');
         const g = u.deteksiUnc('mode unc jelaskan relativitas');
         const h = u.deteksiUnc('unc');
         const mati = u.deteksiMatikanUnc('mode unc matikan');
+        const matiFitur = u.deteksiMatikanUnc('matikan fitur unc');
+        const matiFitur2 = u.deteksiMatikanUnc('fitur unc matikan');
+        const matiHueza = u.deteksiMatikanUnc('hueza unc mati');
+        const matiTanya = u.deteksiMatikanUnc('unc mati itu apa');
         const flash = u.deteksiFlash('mode flash halo');
         const flashTanya = u.deteksiFlash('flash itu apa');
         // Mode nempel persisten per user per channel/DM.
@@ -971,7 +975,9 @@ const videoLirik = require('./video.js');
         return a.unc && a.sisa === 'jelaskan relativitas' && b.unc && b.sisa === 'jelaskan relativitas'
             && c.unc && c.hanyaPemicu && d.unc && d.sisa === 'halo'
             && !e.unc && !f.unc && !g.unc && !h.unc
-            && mati.mati && mati.hanyaPemicu && flash.flash && flash.sisa === 'halo' && !flashTanya.flash
+            && mati.mati && mati.hanyaPemicu && matiFitur.mati && matiFitur.hanyaPemicu
+            && matiFitur2.mati && matiHueza.mati && !matiTanya.mati
+            && flash.flash && flash.sisa === 'halo' && !flashTanya.flash
             && nempel && matiOk
             && sisaAwal === 25 && sisaSesudah === 24
             && u.MODEL_UNC_UTAMA === 'z-ai/glm-5.4-uncensored'
