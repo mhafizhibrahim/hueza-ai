@@ -1,4 +1,4 @@
-// Jelajah web sungguhan HuezaAI.
+// Jelajah web sungguhan HuezaAI (31 Des 2026) — HuezaAI dev.
 // Permintaan Hapis: browsing kayak Google, bukan cuma Google Berita RSS.
 // Hasil uji dari komputer Muse: Google/Bing/DDG/Brave/Qwant memblokir
 // atau mengosongkan hasil untuk IP proxy ini, instance SearXNG publik
@@ -174,7 +174,11 @@ function bersihkanKueri(kueri) {
 // Search + baca hasil teratas. Mengembalikan sumber siap dikutip AI.
 async function jelajahWeb(kueriMentah, opsi = {}) {
     const kueri = bersihkanKueri(kueriMentah);
-    const maksBaca = opsi.maksBaca || 3;
+    // 1 Jan 2027: membuka halaman hasil satu-satu memicu kartu izin
+    // Muse per domain baru dan bot menggantung menunggu Hapis klik.
+    // Default sekarang jawab dari ringkasan hasil search saja (satu
+    // domain SearXNG); baca halaman hanya bila pemanggil minta eksplisit.
+    const maksBaca = opsi.maksBaca || 0;
     let hasil = [], mesin = 'SearXNG';
     try {
         hasil = urutkanHasil(await cariSearx(kueri), kueri);
@@ -191,7 +195,7 @@ async function jelajahWeb(kueriMentah, opsi = {}) {
 
     // Coba baca lebih banyak kandidat: sebagian situs menolak bot
     // (403/429), jadi jangan berhenti di 3 pertama.
-    const kandidat = hasil.filter(x => !DOMAIN_SULIT.test(x.host || '')).slice(0, maksBaca + 5);
+    const kandidat = maksBaca ? hasil.filter(x => !DOMAIN_SULIT.test(x.host || '')).slice(0, maksBaca + 5) : [];
     const dibaca = await Promise.all(kandidat.map(async (x) => {
         try {
             const halaman = await bacaHalaman(x.link);
@@ -211,7 +215,7 @@ function formatSumber(jelajah) {
     const baris = jelajah.sumber.map((x, i) =>
         `[${i + 1}] ${x.judul}${x.tanggal ? ' (' + x.tanggal + ')' : ''}\n` +
         (x.isi || x.ringkas || '') + `\nSumber: ${x.link}`);
-    return `\n\n[HASIL BROWSING INTERNET BARU SAJA via ${jelajah.mesin} — halaman teratas sudah dibuka dan dibaca. Jawab HANYA berdasarkan sumber ini, sebutkan nomor sumbernya seperti [1], dan cantumkan link sumber di akhir jawaban. Kalau sumber tidak membuktikan sesuatu, katakan tidak tahu, JANGAN mengarang.]\n` +
+    return `\n\n[HASIL BROWSING INTERNET BARU SAJA via ${jelajah.mesin} — ringkasan hasil pencarian. Jawab HANYA berdasarkan sumber ini, ABAIKAN ringkasan/konteks obrolan sebelumnya untuk fakta ini (konteks bisa soal aplikasi lain), sebutkan nomor sumbernya seperti [1], dan cantumkan link sumber di akhir jawaban. Kalau sumber tidak membuktikan sesuatu, katakan tidak tahu, JANGAN mengarang.]\n` +
         baris.join('\n\n');
 }
 

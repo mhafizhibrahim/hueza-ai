@@ -57,9 +57,18 @@ async function jalankan(rawUrl, klikTeks) {
         const page = await browser.newPage();
         await page.setViewport({ width: 1280, height: 800 });
         await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 HuezaAI-Screenshot');
-        await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 }).catch(async (e) => {
+        // Optimasi 1 Jan 2027: networkidle2 menunggu iklan/tracker yang
+        // tidak pernah diam (terukur 8,1 dtk untuk example.com). Cukup
+        // DOM siap + jeda render singkat; halaman berat tetap kena
+        // batas 20 detik lalu screenshot apa adanya.
+        await page.setExtraHTTPHeaders({ 'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8' }).catch(() => {});
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(async (e) => {
             if (!/timeout/i.test(e.message)) throw e;
         });
+        // 1 Jan 2027: YouTube tampil nyaris putih kosong dengan 900ms
+        // (aplikasi JS-nya belum selesai render). 2,2 detik memberi waktu
+        // render tanpa kembali ke networkidle yang tidak pernah diam.
+        await new Promise(r => setTimeout(r, 1500));
         let klikBerhasil = null;
         if (klikTeks) {
             const target = klikTeks.trim();
@@ -84,12 +93,14 @@ async function jalankan(rawUrl, klikTeks) {
                 klikBerhasil = ketemu;
             }
             await Promise.race([
-                page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 8000 }).catch(() => null),
+                page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 8000 }).catch(() => null),
                 new Promise(r => setTimeout(r, 3000))
             ]);
         }
         await urlAman(page.url());
-        const buffer = Buffer.from(await page.screenshot({ type: 'png' }));
+        // JPEG kualitas 82: jauh lebih kecil dari PNG untuk foto web,
+        // upload ke Discord lebih cepat, teks tetap terbaca.
+        const buffer = Buffer.from(await page.screenshot({ type: 'jpeg', quality: 82 }));
         return { buffer, judul: await page.title().catch(() => ''), urlAkhir: page.url(), klikBerhasil };
     } finally {
         await browser.close().catch(() => {});

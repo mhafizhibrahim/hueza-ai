@@ -16,8 +16,26 @@ const path = require('path');
 const MODEL_UTAMA = 'nvidia/nemotron-3-ultra-550b-a55b';
 const MODEL_CADANGAN = 'qwen/qwen4-35b-a3b';
 const ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
-const JEDA_PUTUS_MS = 2 * 60 * 1000;
+// Pemutus sirkuit adaptif (1 Jan 2027): timeout pertama jeda 45 detik,
+// beruntun naik 90 -> 180 detik; sukses mereset. Balasan yang berhasil
+// tapi >6 detik juga dihitung lambat (2x beruntun = jeda 45 detik),
+// supaya obrolan tidak terus menunggu model yang sedang berat.
 let putusSampai = 0;
+let gagalBeruntun = 0;
+let lambatBeruntun = 0;
+const JEDA_PUTUS = [45 * 1000, 90 * 1000, 180 * 1000];
+function jedaBerikut() {
+    const jeda = JEDA_PUTUS[Math.min(gagalBeruntun, JEDA_PUTUS.length - 1)];
+    gagalBeruntun++;
+    putusSampai = Date.now() + jeda;
+    return jeda;
+}
+function statusNvidia() {
+    return { putusSampai: putusSampai || null, sisaPutusMs: Math.max(0, putusSampai - Date.now()), gagalBeruntun, lambatBeruntun };
+}
+// Cache key per mtime: panel bisa mengganti key tanpa restart, tapi
+// file tidak dibaca ulang di setiap pesan.
+let cacheKey = { mtimeMs: -1, nilai: null };
 
 function keyValid(key) {
     if (!key || typeof key !== 'string') return false;
@@ -30,9 +48,13 @@ function keyValid(key) {
 function bacaKeyNvidia(config, dir = __dirname) {
     if (config && keyValid(config.nvidiaKey)) return config.nvidiaKey.trim();
     try {
-        const dariFile = fs.readFileSync(path.join(dir, 'nvidia-key.txt'), 'utf8').trim();
-        if (keyValid(dariFile)) return dariFile;
-    } catch (_) { /* file belum ada = belum diisi */ }
+        const berkas = path.join(dir, 'nvidia-key.txt');
+        const mtimeMs = fs.statSync(berkas).mtimeMs;
+        if (cacheKey.mtimeMs === mtimeMs) return cacheKey.nilai;
+        const dariFile = fs.readFileSync(berkas, 'utf8').trim();
+        cacheKey = { mtimeMs, nilai: keyValid(dariFile) ? dariFile : null };
+        return cacheKey.nilai;
+    } catch (_) { cacheKey = { mtimeMs: -1, nilai: null }; }
     return null;
 }
 
@@ -86,6 +108,7 @@ async function tanyaNvidia(prompt, maxTokens, opsi = {}) {
     }
     const fetchImpl = opsi.fetchImpl || fetch;
     const timeoutMs = opsi.timeoutMs || 8000;
+    const mulai = Date.now();
     try {
         let text;
         try {
@@ -96,13 +119,20 @@ async function tanyaNvidia(prompt, maxTokens, opsi = {}) {
             if (![502, 503].includes(e.status)) throw e;
             text = await mintaModel(key, MODEL_UTAMA, prompt, maxTokens, fetchImpl, timeoutMs);
         }
+        const durasi = Date.now() - mulai;
+        gagalBeruntun = 0;
+        if (durasi > 6000 && timeoutMs <= 8000) {
+            lambatBeruntun++;
+            if (lambatBeruntun >= 2) { lambatBeruntun = 0; jedaBerikut(); }
+        } else lambatBeruntun = 0;
         return { text, model: 'nvidia-' + MODEL_UTAMA };
     } catch (e) {
         if (e.name === 'TimeoutError' || e.name === 'AbortError') {
             // Model menggantung: jangan tahan pesan berikutnya juga.
-            putusSampai = Date.now() + JEDA_PUTUS_MS;
+            jedaBerikut();
             throw new Error('NVIDIA timeout ' + Math.round(timeoutMs / 1000) + ' detik');
         }
+        if (e.status === 429) { jedaBerikut(); throw e; }
         // Model utama hilang/ditolak katalog: coba cadangan sekali.
         // 401/403/429 tidak dicoba ulang — key/kuota, bukan model.
         if ([400, 404, 410].includes(e.status)) {
@@ -113,6 +143,6 @@ async function tanyaNvidia(prompt, maxTokens, opsi = {}) {
     }
 }
 
-function resetPutus() { putusSampai = 0; }
+function resetPutus() { putusSampai = 0; gagalBeruntun = 0; lambatBeruntun = 0; }
 
-module.exports = { tanyaNvidia, adaKeyNvidia, bacaKeyNvidia, keyValid, bersihkanJawaban, resetPutus, MODEL_UTAMA, MODEL_CADANGAN, ENDPOINT };
+module.exports = { tanyaNvidia, adaKeyNvidia, bacaKeyNvidia, keyValid, bersihkanJawaban, resetPutus, statusNvidia, MODEL_UTAMA, MODEL_CADANGAN, ENDPOINT };

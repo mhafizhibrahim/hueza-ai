@@ -2,8 +2,24 @@
 const fs = require('fs');
 const path = require('path');
 const FILE = path.join(__dirname, 'xp.json');
-function baca() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (_) { return {}; } }
-function tulis(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch (_) {} }
+// Optimasi 1 Jan 2027: dulu xp.json dibaca+ditulis ulang di SETIAP
+// pesan guild. Sekarang cache in-memory, tulis ke disk di-debounce 5 dtk.
+let cache = null;
+let timerTulis = null;
+function baca() {
+    if (!cache) { try { cache = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (_) { cache = {}; } }
+    return cache;
+}
+function tulis(d) {
+    cache = d;
+    if (timerTulis) return;
+    timerTulis = setTimeout(() => {
+        timerTulis = null;
+        try { fs.writeFileSync(FILE, JSON.stringify(cache, null, 2)); } catch (_) {}
+    }, 5000);
+    if (timerTulis.unref) timerTulis.unref();
+}
+function xpPengguna(guildId, userId) { return baca()[guildId + ':' + userId] || { xp: 0 }; }
 function tambahXP(guildId, userId, nama) {
     const d = baca();
     const kunci = guildId + ':' + userId;
@@ -21,4 +37,4 @@ function leaderboard(guildId) {
         .map(([, v]) => v).sort((a, b) => b.xp - a.xp).slice(0, 10)
         .map((v, i) => `${i + 1}. ${v.nama} — Level ${Math.floor(Math.sqrt(v.xp / 100))} (${v.xp} XP)`).join('\n');
 }
-module.exports = { tambahXP, leaderboard };
+module.exports = { tambahXP, leaderboard, xpPengguna };

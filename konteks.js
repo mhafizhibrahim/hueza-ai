@@ -18,7 +18,7 @@ const path = require('path');
 
 const AMBIL_PESAN = 40;        // pesan terakhir yang dibaca dari Discord
 const PESAN_UTUH = 10;         // yang masuk prompt apa adanya
-const BATAS_PER_PESAN = 220;   // karakter per pesan di transkrip
+const BATAS_PER_PESAN = 200;   // karakter per pesan di transkrip
 const BATAS_RINGKASAN = 500;   // karakter ringkasan berjalan
 const AMBANG_RINGKAS = 12;     // pesan baru minimal sebelum ringkas ulang
 const MAKS_CHANNEL = 150;      // ringkasan channel yang disimpan
@@ -77,6 +77,9 @@ function susunTranskrip(pesanKronologis, opsi = {}) {
     for (const msg of pesanKronologis) {
         const b = formatPesan(msg, { ...opsi, petaPesan });
         if (!b) continue;
+        // Dedupe baris identik beruntun (spam/echo bot) supaya slot
+        // konteks tidak habis untuk pengulangan.
+        if (baris.length && baris[baris.length - 1].teks === b) continue;
         baris.push({ id: msg.id, teks: b });
         const nama = labelPengirim(msg, opsi.botId, opsi.penjaga);
         if (!peserta.includes(nama)) peserta.push(nama);
@@ -110,15 +113,25 @@ function buatPenyimpanKonteks({ file, penjaga } = {}) {
     const berkas = file || path.join(__dirname, 'konteks.json');
     let data = {};
     try { data = JSON.parse(fs.readFileSync(berkas, 'utf8')); } catch (_) { data = {}; }
+    // Tulis atomik + debounce: crash di tengah tulis tidak merusak
+    // konteks.json, dan ringkasan beruntun tidak menulis berkali-kali.
+    let timerSimpan = null;
     const simpanKeDisk = () => {
-        try {
-            const kunci = Object.keys(data);
-            if (kunci.length > MAKS_CHANNEL) {
-                kunci.sort((a, b) => (data[a].diperbarui || 0) - (data[b].diperbarui || 0));
-                for (const k of kunci.slice(0, kunci.length - MAKS_CHANNEL)) delete data[k];
-            }
-            fs.writeFileSync(berkas, JSON.stringify(data));
-        } catch (e) { console.log('Gagal simpan konteks:', e.message); }
+        if (timerSimpan) return;
+        timerSimpan = setTimeout(() => {
+            timerSimpan = null;
+            try {
+                const kunci = Object.keys(data);
+                if (kunci.length > MAKS_CHANNEL) {
+                    kunci.sort((a, b) => (data[a].diperbarui || 0) - (data[b].diperbarui || 0));
+                    for (const k of kunci.slice(0, kunci.length - MAKS_CHANNEL)) delete data[k];
+                }
+                const tmp = berkas + '.tmp';
+                fs.writeFileSync(tmp, JSON.stringify(data));
+                fs.renameSync(tmp, berkas);
+            } catch (e) { console.log('Gagal simpan konteks:', e.message); }
+        }, 2000);
+        if (timerSimpan.unref) timerSimpan.unref();
     };
     return {
         ambil(kunci) {
