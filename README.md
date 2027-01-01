@@ -30,6 +30,7 @@ Bot Discord AI berbahasa Indonesia (prefix `-ai`) dengan manajemen server, penca
 
 - **Hueza Flash** — mode biasa, cepat.
 - **Hueza Ultra** — mode flagship, mikir lebih dalam (lebih lambat, lencana Ultra di jawaban). Pakai dengan awalan `flagship:` atau `pakai flagship`, mis. `-ai flagship: jelaskan ...`. Jatah 25x per user per hari (reset tengah malam WIB) plus rem global harian; jatah habis otomatis turun ke Hueza Flash. Owner bot tidak dibatasi. Ketik `-ai flagship` untuk bantuan dan sisa jatah.
+- **Hueza Unc** — mode uncensored, jawaban langsung dari model uncensored Inferway (GLM 5.4 Uncensored, turun ke Qwen4 35B Uncensored bila provider menolak; lencana Unc menyebut model yang menjawab). Pakai dengan awalan `unc:` atau `mode unc nyalakan`, mis. `-ai unc: jelaskan ...`. Jatah 25x per user per hari (reset tengah malam WIB) plus rem global harian; jatah habis otomatis turun ke Hueza Flash. Owner bot tidak dibatasi. Ketik `-ai unc` untuk bantuan dan sisa jatah. Aturan rahasia owner, hukum, dan Discord tetap berlaku.
 
 ## Catatan
 

@@ -911,7 +911,7 @@ const videoLirik = require('./video.js');
             && inferway.pilihModel(['a', 'b'], { inferwayModel: 'b' }) === 'b'
             && inferway.BASE === 'https://api.inferway.ai/v1';
     });
-    await tes('inferway: HTTP 401 rapi tanpa bocor key', async () => {
+    await tes('inferway: HTTP 401/402 rapi tanpa bocor key', async () => {
         inferway.resetPutus();
         let pesan = '';
         try {
@@ -922,8 +922,38 @@ const videoLirik = require('./video.js');
         try {
             await inferway.tanyaInferway('halo', 10, { key: 'inferway-rahasia12345', model: 'x', fetchImpl: async () => { throw new Error('tidak boleh dipanggil'); } });
         } catch (e) { pesan2 = e.message; }
+        // Saldo habis/model berbayar (402) juga dilewati sementara.
         inferway.resetPutus();
-        return pesan.includes('401') && !pesan.includes('rahasia') && pesan2.includes('dilewati sementara');
+        let pesan3 = '';
+        try {
+            await inferway.tanyaInferway('halo', 10, { key: 'inferway-rahasia12345', model: 'x', fetchImpl: async () => ({ ok: false, status: 402, json: async () => ({}) }) });
+        } catch (e) { pesan3 = e.message; }
+        let pesan4 = '';
+        try {
+            await inferway.tanyaInferway('halo', 10, { key: 'inferway-rahasia12345', model: 'x', fetchImpl: async () => { throw new Error('tidak boleh dipanggil'); } });
+        } catch (e) { pesan4 = e.message; }
+        inferway.resetPutus();
+        return pesan.includes('401') && !pesan.includes('rahasia') && pesan2.includes('dilewati sementara')
+            && pesan3.includes('402') && !pesan3.includes('rahasia') && pesan4.includes('dilewati sementara');
+    });
+    await tes('unc: pemicu natural + jatah 25', async () => {
+        const u = require('./unc.js'); const fs = require('fs'); const os = require('os'); const path = require('path');
+        const a = u.deteksiUnc('unc: jelaskan relativitas');
+        const b = u.deteksiUnc('mode unc nyalakan jelaskan relativitas');
+        const c = u.deteksiUnc('unc itu apa');
+        const d = u.deteksiUnc('mode unc nyalakan');
+        const e = u.deteksiUnc('hp unc terbaru apa');
+        const file = path.join(os.tmpdir(), 'unc-tes-' + Date.now() + '.json');
+        const simpan = u.buatPenyimpanUnc({ file });
+        const sisaAwal = simpan.sisa('user1');
+        simpan.catat('user1');
+        const sisaSesudah = simpan.sisa('user1');
+        fs.rmSync(file, { force: true });
+        return a.unc && a.sisa === 'jelaskan relativitas' && b.unc && b.sisa === 'jelaskan relativitas'
+            && !c.unc && d.hanyaPemicu && !e.unc
+            && sisaAwal === 25 && sisaSesudah === 24
+            && u.MODEL_UNC_UTAMA === 'z-ai/glm-5.4-uncensored'
+            && u.namaModelSingkat(u.MODEL_UNC_CADANGAN).includes('Qwen');
     });
     console.log(hasil.join('\n'));
 })();

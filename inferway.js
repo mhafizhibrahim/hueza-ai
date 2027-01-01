@@ -1,4 +1,4 @@
-// HuezaAI dev (1 Jan 2027): provider inferway (https://api.inferway.ai/v1),
+// Pengembang (1 Jan 2027): provider inferway (https://api.inferway.ai/v1),
 // endpoint OpenAI-compatible milik Hapis. Key dari config.inferwayKey atau
 // file inferway-key.txt (write-only lewat panel, terkunci, tidak pernah
 // ditampilkan/dicommit). Tanpa key modul menolak cepat dan rantai otak
@@ -162,10 +162,10 @@ async function tanyaInferway(prompt, maxTokens, opsi = {}) {
             throw new Error('inferway timeout ' + Math.round(timeoutMs / 1000) + ' detik');
         }
         if (e.status === 429) jedaBerikut();
-        // Key ditolak (401/403): jangan buang
-        // 1-3 detik di tiap fallback, lewati inferway 30 menit. Key baru
+        // Key ditolak (401/403) atau saldo/model berbayar (402): jangan
+        // buang waktu di tiap fallback, lewati inferway 30 menit. Key baru
         // dari panel mereset rem ini lewat mtime file.
-        if (e.status === 401 || e.status === 403) putusSampai = Date.now() + 30 * 60 * 1000;
+        if (e.status === 401 || e.status === 402 || e.status === 403) putusSampai = Date.now() + 30 * 60 * 1000;
         throw e;
     }
 }

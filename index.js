@@ -44,6 +44,9 @@ const fase1 = buatFase1({ dir: __dirname, profilFile: path.join(__dirname, '..',
 const flagshipModul = require('./flagship.js');
 const jatahFlagship = flagshipModul.buatPenyimpanFlagship({ file: path.join(__dirname, 'flagship.json') });
 let ultraBerjalan = 0; // maks 2 Hueza Ultra bersamaan, sisanya turun ke Flash
+const uncModul = require('./unc.js');
+const jatahUnc = uncModul.buatPenyimpanUnc({ file: path.join(__dirname, 'unc.json') });
+let uncBerjalan = 0; // maks 2 Hueza Unc bersamaan, sisanya turun ke Flash
 
 // Anti-crash (1 Jan 2027): error tak tertangkap dicatat ke log +
 // kesehatan, bukan mati diam-diam. unhandledRejection tidak mematikan
@@ -99,7 +102,7 @@ function parseRencana(teks) {
 }
 
 
-// HuezaAI dev (31 Des 2026): terjemahan react bendera.
+// Pengembang (31 Des 2026): terjemahan react bendera.
 const BENDERA = { '🇮🇩': 'Indonesia', '🇬🇧': 'Inggris', '🇺🇸': 'Inggris', '🇯🇵': 'Jepang', '🇰🇷': 'Korea', '🇨🇳': 'Mandarin', '🇸🇦': 'Arab', '🇩🇪': 'Jerman', '🇫🇷': 'Prancis', '🇪🇸': 'Spanyol', '🇷🇺': 'Rusia', '🇹🇭': 'Thailand', '🇲🇾': 'Melayu', '🇮🇳': 'Hindi' };
 client.on('messageReactionAdd', async (reaction, user) => {
     try {
@@ -181,10 +184,22 @@ async function tanyaGroq(prompt, maxTokens, timeoutMs = 10000, onParsial = null)
     return utuh;
 }
 
-// HuezaAI dev (31 Des 2026, inferway 1 Jan 2027): rantai otak teks NVIDIA
+// Pengembang (31 Des 2026, inferway 1 Jan 2027): rantai otak teks NVIDIA
 // (utama) -> Groq -> inferway -> (pemanggil jatuh ke Gemini). Tanpa key
 // provider mana pun, perilaku persis seperti sebelumnya.
-async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null, flagship = false) {
+async function tanyaOtakTeks(prompt, maxTokens, modeSuruh, onParsial = null, flagship = false, unc = false) {
+    // Hueza Unc (1 Jan 2027): pemicu eksplisit langsung ke model
+    // uncensored Inferway, bukan cadangan. GLM 5.4 Uncensored dulu;
+    // ditolak provider (mis. 402) turun ke Qwen4 35B Uncensored.
+    // Dua-duanya gagal = jatuh ke rantai biasa, jatah tidak hangus.
+    if (unc && adaKeyInferway(config)) {
+        for (const modelUnc of [uncModul.MODEL_UNC_UTAMA, uncModul.MODEL_UNC_CADANGAN]) {
+            try {
+                const hasil = await tanyaInferway(prompt, maxTokens, { config, model: modelUnc, timeoutMs: 45000, onParsial, abaikanPutus: true });
+                return { ...hasil, unc: true, uncModel: modelUnc };
+            } catch (e) { console.log(`Hueza Unc ${modelUnc} gagal:`, e.message); kesehatan.catatError('inferway-unc', e); }
+        }
+    }
     // Hueza Ultra (1 Jan 2027): model NVIDIA sama, thinking dinyalakan,
     // batas tunggu longgar karena memang mikir lebih dalam. Gagal =
     // jatuh ke rantai biasa (Hueza Flash), jatah tidak hangus.
@@ -256,7 +271,7 @@ function buatPengalir(message) {
     let pending = null;
     let timer = null;
     let selesai = false;
-    // HuezaAI dev (1 Jan 2027): kunci kirim. Tanpa ini, potongan stream
+    // Pengembang (1 Jan 2027): kunci kirim. Tanpa ini, potongan stream
     // yang datang selagi reply pertama masih terbang semuanya melihat
     // pesan==null dan masing-masing membuat pesan baru = spam embed
     // (kejadian nyata di DM owner). Selama satu kirim/edit berjalan,
@@ -351,7 +366,7 @@ function buatPengalir(message) {
 }
 
 
-// HuezaAI dev (31 Des 2026): welcome member baru + leveling XP.
+// Pengembang (31 Des 2026): welcome member baru + leveling XP.
 client.on('guildMemberAdd', async (member) => {
     try {
         const channel = member.guild.systemChannel || member.guild.channels.cache.find(c => c.type === ChannelType.GuildText && /welcome|selamat|umum|general|ngobrol/.test(c.name));
@@ -458,7 +473,7 @@ async function tanganiPesanInti(message) {
     const isAIPrefix = message.content.toLowerCase().startsWith('-ai ');
 
     const adaPesanSuara = message.attachments.some(a => (a.contentType || '').startsWith('audio/') || /\.(ogg|mp3|wav|m4a|opus)$/i.test(a.name || ''));
-    // HuezaAI dev (31 Des 2026): membalas (reply) pesan bot juga memicu AI.
+    // Pengembang (31 Des 2026): membalas (reply) pesan bot juga memicu AI.
     let pesanDibalas = null;
     if (message.reference && message.reference.messageId) {
         try { pesanDibalas = await message.channel.messages.fetch(message.reference.messageId); } catch (_) {}
@@ -494,6 +509,20 @@ async function tanganiPesanInti(message) {
             actualMessage = deteksiUltra.sisa;
         }
     }
+    // Hueza Unc: pemicu "unc: ..." / "mode unc nyalakan ..." dicopot,
+    // sisanya pertanyaan aslinya. Pemicu saja = bantuan + sisa jatah.
+    let mintaUnc = false;
+    if (!adaPesanSuara && !mintaFlagship) {
+        const deteksiUnc = uncModul.deteksiUnc(actualMessage);
+        if (deteksiUnc.hanyaPemicu) {
+            const tanpaBatas = penjagaOwner.adalahOwner(userId);
+            return message.reply(uncModul.teksBantuan(tanpaBatas ? null : jatahUnc.sisa(userId), tanpaBatas));
+        }
+        if (deteksiUnc.unc) {
+            mintaUnc = true;
+            actualMessage = deteksiUnc.sisa;
+        }
+    }
 
     // =================================================================
     // RADAR DM (MEMANTAU SELURUH OBROLAN DM KE CONSOLE WISPBYTE)
@@ -524,7 +553,7 @@ async function tanganiPesanInti(message) {
     await message.channel.sendTyping().catch(() => {});
     message.__timerTyping = setInterval(() => { message.channel.sendTyping().catch(() => {}); }, 8000);
 
-    // HuezaAI dev (1 Jan 2027): ingatan janji/rencana per user per server
+    // Pengembang (1 Jan 2027): ingatan janji/rencana per user per server
     // (DM scope sendiri). Daftar/hapus deterministik; rencana bertanggal
     // jelas dari obrolan disimpan dan diingatkan otomatis.
     const scopeRencana = message.guild ? message.guild.id : 'dm';
@@ -553,7 +582,7 @@ async function tanganiPesanInti(message) {
         }
     } catch (e) { console.log('Deteksi rencana gagal:', e.message); }
 
-    // HuezaAI dev (31 Des 2026): konteks percakapan channel ini. 40 pesan
+    // Pengembang (31 Des 2026): konteks percakapan channel ini. 40 pesan
     // terakhir dibaca (tanpa AI): 14 terbaru utuh, yang lama jadi bahan
     // ringkasan berjalan per channel. Konteks dikunci per guild+channel
     // (DM per channel DM), tidak bocor ke tempat lain.
@@ -572,7 +601,7 @@ async function tanganiPesanInti(message) {
         terbaru: transkrip.terbaru,
     });
 
-    // HuezaAI dev (31 Des 2026): router maksud. Perintah eksplisit jalur
+    // Pengembang (31 Des 2026): router maksud. Perintah eksplisit jalur
     // cepat tanpa AI; ambigu dibaca AI klasifikasi ringan dulu; tanpa
     // sinyal fitur = ngobrol. Semua handler di bawah digerbangi intent
     // ini, jadi kata kunci nyantol tidak lagi menembak fitur salah.
@@ -600,7 +629,7 @@ async function tanganiPesanInti(message) {
     message.__fitur = intent || 'CHAT';
     console.log('🧭 Rute:', intent, '(' + rute.sumber + ')', JSON.stringify(rute.params), '-', actualMessage.slice(0, 80));
 
-    // HuezaAI dev (31 Des 2026): countdown fleksibel, video MP4 lokal.
+    // Pengembang (31 Des 2026): countdown fleksibel, video MP4 lokal.
     // Target menyesuaikan permintaan: durasi ("10 menit"), tahun baru
     // ("2028"), atau tanggal/jam ("besok jam 7"). Tanpa argumen = tahun
     // baru berikutnya.
@@ -640,7 +669,7 @@ async function tanganiPesanInti(message) {
     }
 
 
-    // HuezaAI dev (31 Des 2026): video lirik multi-gaya langsung tanpa AI.
+    // Pengembang (31 Des 2026): video lirik multi-gaya langsung tanpa AI.
     // "-ai video lirik v6 tema hitam durasi 3: baris 1 | baris 2",
     // gaya v1-v7 (karaoke/neon/minimalis/retro/sinematik/pop/lofi),
     // tema hitam/putih, durasi detik per baris, duet dua penyanyi,
@@ -674,7 +703,7 @@ async function tanganiPesanInti(message) {
         }
     }
 
-    // HuezaAI dev (31 Des 2026): permintaan lagu langsung ke Spotify,
+    // Pengembang (31 Des 2026): permintaan lagu langsung ke Spotify,
     // sebelum klasifikasi maksud dan web search berita. "search Dahlia -
     // Sadewok" tidak boleh jadi karangan berita viral.
     const kueriLagu = intent === 'LAGU' ? (rute.params.kueri || deteksiPermintaanLagu(actualMessage)) : null;
@@ -702,7 +731,7 @@ async function tanganiPesanInti(message) {
         }
     }
 
-    // HuezaAI dev (31 Des 2026): cari gambar sungguhan dari internet
+    // Pengembang (31 Des 2026): cari gambar sungguhan dari internet
     // (DuckDuckGo Images, safe search strict; cadangan Wikimedia
     // Commons), dibalas galeri embed. Beda dari [GAMBAR:] buatan AI.
     if (intent === 'CARI_GAMBAR') {
@@ -722,7 +751,7 @@ async function tanganiPesanInti(message) {
         }
     }
 
-    // HuezaAI dev (31 Des 2026): info gempa langsung dari data terbuka BMKG,
+    // Pengembang (31 Des 2026): info gempa langsung dari data terbuka BMKG,
     // sebelum klasifikasi maksud. "info gempa tadi pagi di Ponorogo" harus
     // dijawab data gempa, bukan profil pengirim.
     const mintaGempa = intent === 'GEMPA' ? (deteksiPermintaanGempa(actualMessage) || { lokasi: rute.params.kota || '' }) : null;
@@ -750,7 +779,7 @@ async function tanganiPesanInti(message) {
         }
     }
 
-    // HuezaAI dev (31 Des 2026): peringatan dini cuaca BMKG (feed RSS/CAP resmi).
+    // Pengembang (31 Des 2026): peringatan dini cuaca BMKG (feed RSS/CAP resmi).
     const mintaPeringatan = intent === 'PERINGATAN' ? (deteksiPeringatanDini(actualMessage) || { saring: rute.params.kota || '' }) : null;
     if (mintaPeringatan) {
         try {
@@ -764,7 +793,7 @@ async function tanganiPesanInti(message) {
         }
     }
 
-    // HuezaAI dev (31 Des 2026): embed cuaca lengkap gaya contoh owner —
+    // Pengembang (31 Des 2026): embed cuaca lengkap gaya contoh owner —
     // kondisi saat ini BMKG, peluang hujan/per jam/mingguan Open-Meteo,
     // grafik suhu lokal terlampir; sumber dilabeli jujur di footer.
     const mintaCuaca = intent === 'CUACA' ? { kota: rute.params.kota || (deteksiPermintaanCuaca(actualMessage) || {}).kota || 'ponorogo' } : null;
@@ -780,7 +809,7 @@ async function tanganiPesanInti(message) {
         }
     }
 
-    // HuezaAI dev (31 Des 2026): Gemini mengenali maksud pesan bebas,
+    // Pengembang (31 Des 2026): Gemini mengenali maksud pesan bebas,
     // biar fitur jalan tanpa kata kunci persis.
     if (!message.guild && ['LEVEL', 'LEADERBOARD'].includes(intent)) {
         return message.reply('⭐ Level dan leaderboard itu per server, tidak nyampur antar server. Cek di servernya ya, mis. `-ai levelku` atau `-ai leaderboard` di sana.');
@@ -832,7 +861,7 @@ async function tanganiPesanInti(message) {
         const teksStatistik = isAbsoluteOwner
             ? fase1.ringkasan().slice(0, 1900)
             : 'Perintah itu khusus owner terverifikasi.';
-        // HuezaAI dev (1 Jan 2027): await + log + fallback channel.send,
+        // Pengembang (1 Jan 2027): await + log + fallback channel.send,
         // supaya kegagalan kirim tidak diam-diam (dulu reply tanpa
         // await/log, tidak kelihatan di log apakah sampai).
         try {
@@ -866,7 +895,7 @@ async function tanganiPesanInti(message) {
 
 
 
-    // HuezaAI dev (31 Des 2026): rapikan channel tanpa kategori, langsung tanpa AI.
+    // Pengembang (31 Des 2026): rapikan channel tanpa kategori, langsung tanpa AI.
     if (!isDM && hasGodAccess && ['AKSI_SERVER', 'SETUP'].includes(intent) && /(sesuaikan|rapikan|beresin|masukkan|pindahkan)/i.test(actualMessage) && /(category|kategori)/i.test(actualMessage) && /(ga|tidak|belum|tanpa|luar)/i.test(actualMessage)) {
         const { ChannelType } = require('discord.js');
         const kategoris = [...message.guild.channels.cache.filter(c => c.type === ChannelType.GuildCategory).values()];
@@ -894,7 +923,7 @@ async function tanganiPesanInti(message) {
         return message.reply(`🧹 Beres! ${pindah} channel yang tadinya di luar kategori sudah kupindahkan ke kategori yang sesuai.` + (gagal.length ? `\nGagal: ${gagal.slice(0,5).join('; ')}` : ''));
     }
 
-    // HuezaAI dev (31 Des 2026): pasangkan role ke member, langsung tanpa AI.
+    // Pengembang (31 Des 2026): pasangkan role ke member, langsung tanpa AI.
     if (!isDM && hasGodAccess && ['AKSI_SERVER', 'SETUP'].includes(intent) && /role/i.test(actualMessage) && /(pasang|kasih|berikan|bagikan|sesuai|member|anggota|nya|dong)/i.test(actualMessage) && !/(buat|bikin|hapus|rename|ganti nama)/i.test(actualMessage)) {
         const roles = [...message.guild.roles.cache.values()].filter(r => r.name !== '@everyone' && !r.managed);
         const cariRole = (pola) => roles.find(r => pola.test(r.name.toLowerCase()));
@@ -915,14 +944,14 @@ async function tanganiPesanInti(message) {
         return message.reply(`🎭 Beres! Role sudah kupasangkan ke ${dipasang} member` + (roleAdmin ? ` (admin dapat role **${roleAdmin.name}**, member biasa **${roleMember ? roleMember.name : '-'}**)` : ` (**${roleMember.name}**)`) + `. ${dilewati} dilewati (bot/sudah punya role-nya).`);
     }
 
-    // HuezaAI dev (31 Des 2026): daftar server bot, KHUSUS owner asli.
+    // Pengembang (31 Des 2026): daftar server bot, KHUSUS owner asli.
     if (intent === 'DAFTAR_SERVER') {
         if (!isAbsoluteOwner) return message.reply('Perintah itu khusus owner terverifikasi.');
         const daftar = [...client.guilds.cache.values()].map((g, i) => `${i + 1}. **${g.name}** — ${g.memberCount} member (ID: ${g.id})`).join('\n');
         return message.reply(`🌐 Aku masuk di ${client.guilds.cache.size} server:\n${daftar}`);
     }
 
-    // HuezaAI dev (31 Des 2026): hapus seluruh isi server, KHUSUS owner server tujuan + konfirmasi nama server.
+    // Pengembang (31 Des 2026): hapus seluruh isi server, KHUSUS owner server tujuan + konfirmasi nama server.
     if (/^(saya|aku|gw|gue) konfirmasi$/i.test(actualMessage.trim()) && konfirmasiHapusServer.has(userId)) {
         const pending = konfirmasiHapusServer.get(userId);
         konfirmasiHapusServer.delete(userId);
@@ -967,7 +996,7 @@ async function tanganiPesanInti(message) {
         return;
     }
 
-    // HuezaAI dev (31 Des 2026): klasemen liga langsung dari ESPN.
+    // Pengembang (31 Des 2026): klasemen liga langsung dari ESPN.
     if (intent === 'KLASEMEN_BOLA') {
         const ligaMatch = rute.params.liga ? [null, rute.params.liga] : (actualMessage + message.content).match(/(inggris|spanyol|italia|jerman|prancis|indonesia)/i);
         try {
@@ -983,7 +1012,7 @@ async function tanganiPesanInti(message) {
         } catch (e) { console.log('Gagal klasemen:', e.message); }
     }
 
-    // HuezaAI dev (31 Des 2026): klasemen F1 dari ESPN.
+    // Pengembang (31 Des 2026): klasemen F1 dari ESPN.
     if (intent === 'KLASEMEN_F1') {
         try {
             const res = await fetch('https://site.api.espn.com/apis/v2/sports/racing/f1/standings', { headers: { 'User-Agent': 'Mozilla/5.0' } });
@@ -998,7 +1027,7 @@ async function tanganiPesanInti(message) {
         } catch (e) { console.log('Gagal F1:', e.message); }
     }
 
-    // HuezaAI dev (31 Des 2026): kurs mata uang langsung.
+    // Pengembang (31 Des 2026): kurs mata uang langsung.
     if (intent === 'KURS') {
         try {
             const res = await fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=IDR,EUR,SGD,MYR,JPY');
@@ -1022,7 +1051,7 @@ async function tanganiPesanInti(message) {
         } catch (e) { console.log('Gagal jadwal bola:', e.message); }
     }
 
-    // HuezaAI dev (31 Des 2026): info profil orang lengkap. HANYA permintaan
+    // Pengembang (31 Des 2026): info profil orang lengkap. HANYA permintaan
     // profil eksplisit; kata "info"/"siapa" saja tidak cukup dan mention
     // bot sendiri tidak terhitung ("info gempa..." pernah salah masuk sini
     // lalu menampilkan profil pengirim).
@@ -1054,7 +1083,7 @@ async function tanganiPesanInti(message) {
         } catch (e) { console.log('Gagal profil:', e.message); }
     }
 
-    // HuezaAI dev (31 Des 2026): info server lengkap.
+    // Pengembang (31 Des 2026): info server lengkap.
     if (intent === 'INFO_SERVER' && message.guild) {
         const g = message.guild;
         const owner = await g.fetchOwner().catch(() => null);
@@ -1096,7 +1125,7 @@ async function tanganiPesanInti(message) {
         return message.reply(nyala ? '🛡️ Anti-spam **AKTIF** di server ini. Link spam & pesan berulang akan dihapus.' : '🛡️ Anti-spam **MATI** di server ini.');
     }
 
-    // HuezaAI dev (31 Des 2026): purge langsung tanpa AI.
+    // Pengembang (31 Des 2026): purge langsung tanpa AI.
     const cmdPurge = actualMessage.match(/^(?:purge|bersihkan|hapus)\s+(\d+)\s*(?:pesan|chat)?$/i);
     if (cmdPurge && intent === 'PURGE' && message.guild) {
         if (!hasGodAccess) return message.reply('⛔ Khusus admin/owner.');
@@ -1113,7 +1142,7 @@ async function tanganiPesanInti(message) {
         return;
     }
 
-    // HuezaAI dev (31 Des 2026): rename + kosongkan semua channel, owner + konfirmasi.
+    // Pengembang (31 Des 2026): rename + kosongkan semua channel, owner + konfirmasi.
     if (['AKSI_SERVER', 'PERCANTIK', 'PURGE'].includes(intent) && /(rename|ganti nama)/i.test(actualMessage) && /(semua|seluruh|all)/i.test(actualMessage) && /channel/i.test(actualMessage) && /(kosong|hapus isi|bersihkan isi)/i.test(actualMessage) && message.guild) {
         if (userId !== message.guild.ownerId) return message.reply('⛔ Khusus owner server.');
         const namaTujuan = (actualMessage.match(/menjadi\s+(\S+)/i) || actualMessage.match(/jadi\s+(\S+)/i) || [])[1] || null;
@@ -1155,7 +1184,7 @@ async function tanganiPesanInti(message) {
         return;
     }
 
-    // HuezaAI dev (31 Des 2026): percantik server = rename semua channel gaya modern.
+    // Pengembang (31 Des 2026): percantik server = rename semua channel gaya modern.
     if (intent === 'PERCANTIK' && message.guild) {
         if (!hasGodAccess) return message.reply('⛔ Khusus admin/owner.');
         let direname = 0;
@@ -1169,13 +1198,13 @@ async function tanganiPesanInti(message) {
         return message.reply(`✨ Beres! ${direname} channel sudah dipercantik gaya modern.`);
     }
 
-    // HuezaAI dev (31 Des 2026): tanya nama bot, jawab langsung.
+    // Pengembang (31 Des 2026): tanya nama bot, jawab langsung.
     if (intent === 'NAMA_BOT') {
         const display = message.guild && message.guild.members.me.nickname;
         return message.reply(display && display !== 'HuezaAI' ? `Namaku **HuezaAI**! 🤖 Di server ini aku dipanggil **${display}**, itu cuma display name.` : 'Namaku **HuezaAI**! 🤖');
     }
 
-    // HuezaAI dev (31 Des 2026): siapa owner server -> kartu profil owner.
+    // Pengembang (31 Des 2026): siapa owner server -> kartu profil owner.
     if (intent === 'OWNER_SERVER' && message.guild) {
         const owner = await message.guild.fetchOwner().catch(() => null);
         if (owner) {
@@ -1193,7 +1222,7 @@ async function tanganiPesanInti(message) {
         }
     }
 
-    // HuezaAI dev (31 Des 2026): siapa saja admin -> daftar tag dalam embed.
+    // Pengembang (31 Des 2026): siapa saja admin -> daftar tag dalam embed.
     if (intent === 'DAFTAR_ADMIN' && message.guild) {
         const members = message.guild.members.cache;
         const admin = [...members.values()].filter(m => !m.user.bot && m.permissions.has(PermissionsBitField.Flags.Administrator));
@@ -1204,7 +1233,7 @@ async function tanganiPesanInti(message) {
         return message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
     }
 
-    // HuezaAI dev (31 Des 2026): sebutkan semua member -> daftar tag.
+    // Pengembang (31 Des 2026): sebutkan semua member -> daftar tag.
     if (intent === 'DAFTAR_MEMBER' && message.guild) {
         const semua = [...message.guild.members.cache.values()];
         const { EmbedBuilder } = require('discord.js');
@@ -1215,7 +1244,7 @@ async function tanganiPesanInti(message) {
         return message.reply({ embeds: [embed], allowedMentions: { parse: [] } });
     }
 
-    // HuezaAI dev (31 Des 2026): perintah langsung pantau web + screenshot + klik,
+    // Pengembang (31 Des 2026): perintah langsung pantau web + screenshot + klik,
     // tanpa lewat AI supaya pasti jalan. Hanya owner/admin.
     const cmdPantau = actualMessage.match(/^(?:pantau web|pantau|monitor web)\s+(https?:\/\/\S+)$/i);
     const cmdStopPantau = actualMessage.match(/^(?:berhenti pantau|stop pantau|hapus pantauan)\s+(https?:\/\/\S+)$/i);
@@ -1272,7 +1301,7 @@ async function tanganiPesanInti(message) {
     if (message.attachments.size > 0) {
         attachmentUrl = message.attachments.first().url;
         attachmentInfo = `\n[SISTEM]: Pengguna melampirkan file/gambar. URL file: ${attachmentUrl}. Gunakan URL ini di dalam mantra jika meminta ubah foto profil/emoji.`;
-        // HuezaAI dev (31 Des 2026, PDF 1 Jan 2027): AI bisa membaca isi
+        // Pengembang (31 Des 2026, PDF 1 Jan 2027): AI bisa membaca isi
         // file teks + PDF yang dilampirkan, jawab berdasarkan isinya.
         for (const att of message.attachments.values()) {
             const namaFile = att.name || '';
@@ -1295,7 +1324,7 @@ async function tanganiPesanInti(message) {
     let adminGuidance = "";
     let currentGuildId = isDM ? "TENTUKAN_DARI_DAFTAR" : message.guild.id;
 
-    // HuezaAI dev (30 Des 2026): percepat jawaban. Peta server + mantra hanya
+    // Pengembang (30 Des 2026): percepat jawaban. Peta server + mantra hanya
     // dikirim kalau pesannya benar-benar perintah aksi; chat biasa pakai
     // prompt ringan supaya model tidak membaca ribuan token percuma.
     const kataAksi = /\b(buat|bikin|hapus|ganti|rename|ubah|kunci|lock|unlock|buka|timeout|ban|kick|purge|bersihkan|slowmode|topik|channel|kategori|role|server|voice|masuk vc|keluar vc|pindah|nsfw|mute|deafen|nickname|emoji|ikon|icon|spam|dm|avatar|profil|profile|display|banner|bio|username|lagu|video|file|foto|gambar|lukis|background|transparan|pantau|monitor|screenshot|klik|kirim|umumkan|pengumuman|broadcast|ngomong|bersuara|tts|ingatkan|pengingat|setup|bangun|sesuaikan|rapikan|restyle|terjemah|translate|artinya|bahasa|profil|profile|level|leaderboard|kuis|klasemen|kurs|jadwal|welcome|sambutan|stiker|polling|voting|hitung|kalkulator|cuaca|gempa|berita|lagu|musik|nyanyi|gambar|lukis|foto|video|suara|ngomong|ingatkan|pengingat|alarm|timer|stopwatch|acak|random|dadu|koin|pilih|tebak|joke|lelucon|pantun|puisi|cerita|dongeng|resep|masak|olahraga|bola|f1|motogp|game|anime|film|buku|sejarah|geografi|matematika|fisika|kimia|biologi|bahasa inggris|grammar|vocab)\b/i;
@@ -1411,7 +1440,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         } catch (e) { console.log('Ringkas konteks gagal, pakai yang lama:', e.message); } })();
     }
 
-    // HuezaAI dev (31 Des 2026): pesan suara didengarkan Gemini langsung.
+    // Pengembang (31 Des 2026): pesan suara didengarkan Gemini langsung.
     let bagianAudio = null;
     if (adaPesanSuara) {
         const attAudio = message.attachments.find(a => (a.contentType || '').startsWith('audio/') || /\.(ogg|mp3|wav|m4a|opus)$/i.test(a.name || ''));
@@ -1519,12 +1548,32 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
         if (pakaiFlagship) message.__fitur = 'FLAGSHIP';
         message.__flagshipTerjawab = false;
         message.__catatanFlagship = catatanFlagship;
+        // Hueza Unc: jatah + rem global + maks 2 bersamaan, sama pola
+        // Ultra. Gagal = turun ke Flash, jatah tidak hangus.
+        let pakaiUnc = mintaUnc && !bagianAudio && !pakaiFlagship;
+        if (pakaiUnc && !isAbsoluteOwner && jatahUnc.sisa(userId) <= 0) {
+            pakaiUnc = false;
+            message.__catatanFlagship = uncModul.teksJatahHabis();
+        }
+        if (pakaiUnc && !isAbsoluteOwner && jatahUnc.globalPenuh()) {
+            pakaiUnc = false;
+            message.__catatanFlagship = `${uncModul.NAMA_UNC} lagi kena rem global harian, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai, reset tengah malam WIB.`;
+        }
+        if (pakaiUnc && uncBerjalan >= 2) {
+            pakaiUnc = false;
+            message.__catatanFlagship = `${uncModul.NAMA_UNC} lagi penuh (maks 2 bersamaan), kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
+        }
+        if (pakaiUnc) message.__fitur = 'UNC';
+        message.__uncTerjawab = false;
+        message.__uncModel = '';
         if (!bagianAudio) {
             const mulaiUltra = Date.now();
             if (pakaiFlagship) ultraBerjalan++;
+            if (pakaiUnc) uncBerjalan++;
             try {
-                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : (pakaiFlagship ? 2000 : 1000), modeSuruh, onParsial, pakaiFlagship);
+                const hasilOtak = await tanyaOtakTeks(promptFinal, modeSuruh ? 3000 : ((pakaiFlagship || pakaiUnc) ? 2000 : 1000), modeSuruh, onParsial, pakaiFlagship, pakaiUnc);
                 if (pakaiFlagship) jatahFlagship.catatStatistik({ sukses: !!hasilOtak.flagship, ms: Date.now() - mulaiUltra });
+                if (pakaiUnc) jatahUnc.catatStatistik({ sukses: !!hasilOtak.unc, ms: Date.now() - mulaiUltra });
                 response = { text: hasilOtak.text };
                 modelDipakai = hasilOtak.model;
                 if (hasilOtak.flagship) {
@@ -1533,15 +1582,27 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
                         const sisaJatah = jatahFlagship.catat(userId);
                         console.log('🚀 Hueza Ultra dipakai, sisa jatah user hari ini:', sisaJatah);
                     }
+                } else if (hasilOtak.unc) {
+                    message.__uncTerjawab = true;
+                    message.__uncModel = hasilOtak.uncModel || '';
+                    if (!isAbsoluteOwner) {
+                        const sisaJatah = jatahUnc.catat(userId);
+                        console.log('🔓 Hueza Unc dipakai, sisa jatah user hari ini:', sisaJatah);
+                    }
                 } else if (pakaiFlagship) {
                     message.__catatanFlagship = `${flagshipModul.NAMA_FLAGSHIP} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
+                } else if (pakaiUnc) {
+                    message.__catatanFlagship = `${uncModul.NAMA_UNC} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
                 }
             } catch (e) {
                 console.log('NVIDIA/Groq gagal, jatuh ke Gemini:', e.message);
                 if (pakaiFlagship) message.__catatanFlagship = `${flagshipModul.NAMA_FLAGSHIP} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
+                if (pakaiUnc) message.__catatanFlagship = `${uncModul.NAMA_UNC} lagi nggak bisa dihubungi, kujawab pakai ${flagshipModul.NAMA_BIASA} dulu ya. Jatahmu nggak kepakai.`;
                 if (pakaiFlagship) jatahFlagship.catatStatistik({ sukses: false, timeout: /timeout/i.test(e.message || ''), ms: Date.now() - mulaiUltra });
+                if (pakaiUnc) jatahUnc.catatStatistik({ sukses: false, timeout: /timeout/i.test(e.message || ''), ms: Date.now() - mulaiUltra });
             } finally {
                 if (pakaiFlagship) ultraBerjalan = Math.max(0, ultraBerjalan - 1);
+                if (pakaiUnc) uncBerjalan = Math.max(0, uncBerjalan - 1);
             }
         }
         if (!response && modeSuruh && Date.now() >= (global.__flashKuotaSampai || 0)) {
@@ -1645,7 +1706,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             await runTrigger(/\[DELETE_CHANNEL:(.+?)\]/g, async m => { const c = await getC(parseId(m[1])); if(c) await c.delete(); });
             await runTrigger(/\[RENAME_CHANNEL:(.+?):(.*?)\]/g, async m => { const c = await getC(parseId(m[1])); if(c) await c.edit({ name: m[2].trim() }); });
             await runTrigger(/\[MOVE_CHANNEL:(.+?):(.*?)\]/g, async m => { const c = await getC(parseId(m[1])); if(c) { await c.setParent(parseId(m[2]) || null, { lockPermissions: false }); console.log('Channel dipindah:', c.name, '-> kategori', parseId(m[2]) || '(tanpa kategori)'); } });
-            // HuezaAI dev (31 Des 2026): reset permission overwrite channel ke normal
+            // Pengembang (31 Des 2026): reset permission overwrite channel ke normal
             // awal. Hanya jalan kalau pengguna memang menyebut permission/izin,
             // supaya mantra nyasar tidak membuka channel privat.
             const mintaResetPermission = /(permission|permis|izin)/i.test(actualMessage || '');
@@ -1658,13 +1719,13 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             await runTrigger(/\[CREATE_ROLE:(.+?):(.+?):(.*?)\]/g, async m => { const g = await getG(parseId(m[1])); let col = m[3].trim(); if(col&&!col.startsWith('#')) col='#'+col; if(g) await g.roles.create({ name: m[2].trim(), color: col||null }); });
             await runTrigger(/\[RENAME_ROLE:(.+?):(.+?):(.*?)\]/g, async m => { const g = await getG(parseId(m[1])); if(g){ const r = await g.roles.fetch(parseId(m[2])); if(r) await r.edit({ name: m[3].trim() }); } });
             await runTrigger(/\[DELETE_ROLE:(.+?):(.*?)\]/g, async m => { const g = await getG(parseId(m[1])); if(g){ const r = await g.roles.fetch(parseId(m[2])); if(r) await r.delete(); } });
-            // HuezaAI dev (31 Des 2026): copot/kasih role per-user. Dulu AI tidak bisa
+            // Pengembang (31 Des 2026): copot/kasih role per-user. Dulu AI tidak bisa
             // mencopot role orang yang di-tag karena hanya ada DELETE_ROLE server.
             await runTrigger(/\[ADD_ROLE_USER:(.+?):(.+?):(.*?)\]/g, async m => { const g = await getG(parseId(m[1])); if(g){ const u = await g.members.fetch(parseId(m[2])); const r = await g.roles.fetch(parseId(m[3])); if(u && r){ await u.roles.add(r); console.log('Role', r.name, 'dikasih ke', u.user.username); } } });
             await runTrigger(/\[REMOVE_ROLE_USER:(.+?):(.+?):(.*?)\]/g, async m => { const g = await getG(parseId(m[1])); if(g){ const u = await g.members.fetch(parseId(m[2])); const r = await g.roles.fetch(parseId(m[3])); if(u && r){ await u.roles.remove(r); console.log('Role', r.name, 'dicopot dari', u.user.username); } } });
             await runTrigger(/\[REMOVE_ALL_ROLES_USER:(.+?):(.*?)\]/g, async m => { const g = await getG(parseId(m[1])); if(g){ const u = await g.members.fetch(parseId(m[2])); if(u){ const me = g.members.me || await g.members.fetch(client.user.id); const batas = me.roles.highest.position; const copot = u.roles.cache.filter(r => r.id !== g.id && !r.managed && r.position < batas); const sisa = u.roles.cache.filter(r => r.id !== g.id && !copot.has(r.id)); if(copot.size) await u.roles.remove([...copot.values()]); console.log('Semua role dicopot dari', u.user.username + ':', [...copot.values()].map(r => r.name).join(', ') || '(tidak ada)'); if(sisa.size) console.log('Role yang tidak bisa dicopot (managed/di atas bot):', [...sisa.values()].map(r => r.name).join(', ')); } } });
             
-            // HuezaAI dev (31 Des 2026): penjaga niat. AI pernah ikut mengeluarkan
+            // Pengembang (31 Des 2026): penjaga niat. AI pernah ikut mengeluarkan
             // mantra KICK padahal pengguna cuma suruh copot role, dan orangnya
             // beneran ke-kick. Mantra moderasi berat hanya jalan kalau kata
             // perintahnya memang ada di pesan pengguna.
@@ -1677,7 +1738,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             await runTrigger(/\[TIMEOUT:(.+?):(.+?):(.+?):(.*?)\]/g, async m => { if(!mintaTimeout){ console.log('Mantra TIMEOUT diabaikan: pengguna tidak minta timeout'); return; } const g = await getG(parseId(m[1])); if(g){ const u = await g.members.fetch(parseId(m[2])); if(u){ await u.timeout((parseInt(m[3].trim())||10)*60000, m[4].trim()); console.log('User di-timeout:', u.user.username); } } });
             
             await runTrigger(/\[RENAME_USER:(.+?):(.+?):(.*?)\]/g, async m => { const g = await getG(parseId(m[1])); if(g){ const u = await g.members.fetch(parseId(m[2])); if(u) await u.setNickname(m[3].trim()); } });
-            // HuezaAI dev (31 Des 2026): profil bot yang diubah pengguna HANYA display
+            // Pengembang (31 Des 2026): profil bot yang diubah pengguna HANYA display
             // per-server (nick/avatar/banner/bio di server itu), TIDAK PERNAH profil
             // global. Mantra lama tanpa id_server jatuh ke server pesan ini; di DM
             // diabaikan supaya tidak menyentuh profil asli.
@@ -1728,7 +1789,7 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
             await runTrigger(/\[JOIN_VC:(.+?)\]/g, async m => { const c = await getC(parseId(m[1])); if(c&&c.isVoiceBased()) { client.voicePersist.catat(c.guild.id, c.id, joinVoiceChannel({ channelId: c.id, guildId: c.guild.id, adapterCreator: c.guild.voiceAdapterCreator, selfDeaf: false })); await message.channel.send('🔊 Aku masuk VC buat nongkrong ya. Catatan jujur: audio voice (musik/TTS/adzan) belum bisa jalan dari hostku sekarang, jadi jangan heran kalau aku diam di sana.').catch(() => {}); } });
             await runTrigger(/\[LEAVE_VC:(.+?)\]/g, async m => { client.voicePersist.lupa(parseId(m[1])); try { const con = getVoiceConnection(parseId(m[1])); if(con) con.destroy(); } catch(e){} });
 
-            // HuezaAI dev (31 Des 2026): mantra pantau web/screenshot/klik, hanya
+            // Pengembang (31 Des 2026): mantra pantau web/screenshot/klik, hanya
             // jalan kalau pengguna memang menyebut pantau/ss/screenshot/klik.
             const mintaWeb = /(pantau|monitor|screenshot|\bss\b|klik)/i.test(actualMessage || '');
             await runTrigger(/\[WATCH_WEB:(https?:\/\/[^\]]+)\]/g, async m => { if(!mintaWeb) return; const isi = await pantauWeb.tambah(m[1].trim(), message.channel.id, userId); await message.channel.send('👀 Mulai kupantau tiap 1 menit: ' + isi.url); });
@@ -1807,14 +1868,14 @@ Jika pengguna ini meminta tindakan sensitif yang berkaitan dengan manajemen serv
 
         // Lencana Hueza Ultra: embed emas + footer khusus, biar jawaban
         // flagship kerasa spesial dan gampang dikenali.
-        const embedAI = new EmbedBuilder().setColor(message.__flagshipTerjawab ? '#f5c518' : '#2b2d31').setAuthor({ name: "Hueza AI", iconURL: client.user.displayAvatarURL() })
-            .setDescription(ans).setFooter({ text: message.__flagshipTerjawab ? `🚀 ${flagshipModul.NAMA_FLAGSHIP} • mikir lebih lama` : 'AI Mode' }).setTimestamp();
+        const embedAI = new EmbedBuilder().setColor(message.__uncTerjawab ? '#c0392b' : (message.__flagshipTerjawab ? '#f5c518' : '#2b2d31')).setAuthor({ name: "Hueza AI", iconURL: client.user.displayAvatarURL() })
+            .setDescription(ans).setFooter({ text: message.__uncTerjawab ? `🔓 ${uncModul.NAMA_UNC} • ${uncModul.namaModelSingkat(message.__uncModel)}` : (message.__flagshipTerjawab ? `🚀 ${flagshipModul.NAMA_FLAGSHIP} • mikir lebih lama` : 'AI Mode') }).setTimestamp();
 
         if (showIcon && !isDM && message.guild && message.guild.iconURL()) {
             embedAI.setImage(message.guild.iconURL({ size: 1024, dynamic: true }));
         }
 
-        // HuezaAI dev (31 Des 2026): blok [FILE:nama]...[/FILE] jadi lampiran.
+        // Pengembang (31 Des 2026): blok [FILE:nama]...[/FILE] jadi lampiran.
         const lampiranFile = [];
         ans = ans.replace(/\[FILE:([^\]]+)\]([\s\S]*?)\[\/FILE\]/g, (m, nama, isi) => {
             const namaBersih = nama.trim().replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'file.txt';
